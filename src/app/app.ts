@@ -212,7 +212,7 @@ export class App {
       this.syncSource();
       if (this.source.kind === 'video') {
         this.ui.playing = true;
-        void this.source.video!.play();
+        this.source.video!.play().catch(() => {}); // a later pause() may interrupt it
         void this.adoptSourceFps();
       }
       this.renderSidebar();
@@ -271,7 +271,7 @@ export class App {
     if (this.source.kind === 'camera') return;
     this.ui.playing = play;
     const v = this.source.video;
-    if (v) play ? void v.play() : v.pause();
+    if (v) play ? v.play().catch(() => {}) : v.pause();
     this.lastTick = performance.now();
     this.chrome.updateToolbar();
     if (this.ui.open.has('animation')) this.renderSidebar();

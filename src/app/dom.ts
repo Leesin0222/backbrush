@@ -40,9 +40,16 @@ export function download(blob: Blob, name: string): void {
 
 export function pickFiles(accept: string, multiple = false): Promise<File[]> {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'file', accept, multiple });
-    input.addEventListener('change', () => resolve([...(input.files ?? [])]));
-    input.addEventListener('cancel', () => resolve([]));
+    // Firefox only fires `change` on file inputs attached to the document, and Safari
+    // won't open the picker for display:none inputs, so park it off-screen instead
+    const input = h('input', { type: 'file', accept, multiple, style: 'position:fixed;left:-9999px;top:0;opacity:0', tabindex: -1, 'aria-hidden': 'true' });
+    const done = (files: File[]) => {
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener('change', () => done([...(input.files ?? [])]));
+    input.addEventListener('cancel', () => done([]));
+    document.body.append(input);
     input.click();
   });
 }
