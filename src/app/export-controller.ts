@@ -138,7 +138,10 @@ export class ExportController {
         }),
       };
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') toast(e instanceof Error ? e.message : t('Export failed'), 'error');
+      if ((e as Error).name !== 'AbortError') {
+        console.error('Export failed', e);
+        toast(e instanceof Error ? e.message : t('Export failed'), 'error');
+      }
       return null;
     } finally {
       dialog.close();

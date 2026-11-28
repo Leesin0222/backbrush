@@ -6,7 +6,7 @@ import { gradientPalette, lospecSlug, Quantizer } from '../src/engine/palette';
 import { renderFrame } from '../src/engine/pipeline';
 import { defaultSettings } from '../src/engine/settings';
 import { decodeLook, encodeLook, lookFromHash } from '../src/app/share';
-import { orderedFrames } from '../src/app/exporter';
+import { muxReordered, orderedFrames } from '../src/app/exporter';
 
 const mono = new Quantizer([[0, 0, 0], [255, 255, 255]], 'rgb');
 const solid = (w: number, h: number, v: number) => {
@@ -136,5 +136,34 @@ describe('ordered parallel frames', () => {
     expect(prepared).toEqual(order);
     expect(peak).toBeLessThanOrEqual(3);
     expect(peak).toBeGreaterThan(1);
+  });
+});
+
+describe('mp4 muxing with B-frames', () => {
+  const run = (ptsInDecodeOrder: number[]) => {
+    const calls: { pts: number; cto: number }[] = [];
+    const chunks = ptsInDecodeOrder.map((timestamp) => ({ chunk: { timestamp } as EncodedVideoChunk }));
+    muxReordered({ addVideoChunk: (_c, _m, pts, cto) => calls.push({ pts: pts!, cto: cto! }) }, chunks);
+    return calls;
+  };
+
+  it('keeps in-order streams untouched', () => {
+    expect(run([0, 40, 80, 120])).toEqual([
+      { pts: 0, cto: 0 },
+      { pts: 40, cto: 0 },
+      { pts: 80, cto: 0 },
+      { pts: 120, cto: 0 },
+    ]);
+  });
+
+  it('gives reordered streams monotonic decode times and non-negative offsets', () => {
+    const calls = run([0, 120, 40, 80, 240, 160, 200]); // I P B B P B B
+    const dts = calls.map((c) => c.pts - c.cto);
+    expect(dts).toEqual([...dts].sort((a, b) => a - b));
+    expect(new Set(dts).size).toBe(dts.length);
+    expect(calls.every((c) => c.cto >= 0)).toBe(true);
+    // presentation order is preserved
+    const order = calls.map((c, i) => [c.pts, i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    expect(order).toEqual([0, 2, 3, 1, 5, 6, 4]);
   });
 });

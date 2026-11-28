@@ -163,7 +163,7 @@ async function pickAudio(fmt: VideoFormat, sampleRate: number, numberOfChannels:
 
 /** The subset of mp4-muxer / webm-muxer we use. */
 interface AnyMuxer {
-  addVideoChunk(chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata): void;
+  addVideoChunk(chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata, timestamp?: number, compositionTimeOffset?: number): void;
   addAudioChunk(chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata): void;
   finalize(): void;
   target: { buffer: ArrayBuffer };
@@ -236,8 +236,13 @@ export async function encodeVideo(
   if (audio && aud) await muxAudio(muxer, audio, aud.config, channels, audioOffset, src.count / src.fps);
 
   let failure: Error | null = null;
+  // H.264 encoders may emit B-frames: chunks arrive in decode order with presentation
+  // timestamps out of order. MP4 needs explicit decode timestamps for that, so MP4
+  // chunks are collected and muxed after encoding (see muxReordered).
+  const pending: { chunk: EncodedVideoChunk; meta?: EncodedVideoChunkMetadata }[] = [];
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
+      if (fmt === 'mp4') return void pending.push({ chunk, meta });
       try {
         muxer.addVideoChunk(chunk, meta);
       } catch (e) {
@@ -247,9 +252,7 @@ export async function encodeVideo(
     },
     error: (e) => (failure = e instanceof Error ? e : new Error(String(e))),
   });
-  // MP4 muxing needs frames in presentation order. Some H.264 encoders (Firefox's)
-  // reorder frames for B-frames in 'quality' mode; 'realtime' keeps them in order.
-  encoder.configure({ codec: video.config, width, height, bitrate, framerate: src.fps, latencyMode: fmt === 'mp4' ? 'realtime' : 'quality' });
+  encoder.configure({ codec: video.config, width, height, bitrate, framerate: src.fps, latencyMode: 'quality' });
   const frameDur = 1_000_000 / src.fps;
   const keyEvery = Math.max(1, Math.round(src.fps * 2));
   const push = (f: Frame, i: number) => {
@@ -275,8 +278,25 @@ export async function encodeVideo(
     if (encoder.state !== 'closed') encoder.close();
     await it.return?.();
   }
+  if (fmt === 'mp4') muxReordered(muxer, pending);
   muxer.finalize();
   return new Blob([muxer.target.buffer], { type: fmt === 'mp4' ? 'video/mp4' : 'video/webm' });
+}
+
+/**
+ * Adds chunks that may be in decode order (B-frames) to an MP4 muxer.
+ * Decode timestamps are the sorted presentation timestamps; presentation times
+ * are shifted by the largest reorder gap so every composition offset is ≥ 0.
+ * With no reordering this is the same as adding chunks as-is.
+ */
+export function muxReordered(
+  muxer: Pick<AnyMuxer, 'addVideoChunk'>,
+  chunks: { chunk: EncodedVideoChunk; meta?: EncodedVideoChunkMetadata }[],
+): void {
+  const pts = chunks.map((c) => c.chunk.timestamp);
+  const dts = [...pts].sort((a, b) => a - b);
+  const shift = Math.max(0, ...pts.map((p, k) => dts[k] - p));
+  chunks.forEach(({ chunk, meta }, k) => muxer.addVideoChunk(chunk, meta, pts[k] + shift, pts[k] + shift - dts[k]));
 }
 
 /**
