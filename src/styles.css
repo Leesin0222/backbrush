@@ -1287,3 +1287,11 @@ input[type='range']:disabled {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+.gallery-grid.wide {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.btn.icon-btn {
+  padding: 4px 8px;
+}

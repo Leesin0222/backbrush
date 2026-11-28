@@ -553,7 +553,7 @@ function exportSection(app: App): HTMLElement[] {
   const scale = app.exports.scale();
   const isVideo = o.format === 'mp4' || o.format === 'webm';
   return compact([
-    selectRow('Format', o.format, FORMATS.map((f) => ({ value: f.value, label: f.label })), (v) => {
+    selectRow('Format', o.format, FORMATS.map((f) => ({ value: f.value, label: f.label, disabled: (f.value === 'mp4' || f.value === 'webm') && !app.videoFormats[f.value] })), (v) => {
       o.format = v as typeof o.format;
       app.refresh(true);
     }),
@@ -569,6 +569,7 @@ function exportSection(app: App): HTMLElement[] {
     (o.format === 'jpg' || o.format === 'webp') && rangeRow({ label: 'Quality', value: o.quality, min: 0.3, max: 1, step: 0.01, onInput: (v) => (o.quality = v) }),
     o.format === 'svg' && toggleRow('Transparent background', o.svgTransparent, (v) => (o.svgTransparent = v)),
     o.format === 'svg' && toggleRow('Darkest color only (plotter / embroidery)', o.svgDarkestOnly, (v) => (o.svgDarkestOnly = v)),
+    isVideo && !app.videoFormats[o.format as 'mp4' | 'webm'] && hint('This browser can’t encode this video format. Try GIF, or another browser.', 'hint warn'),
     isVideo && app.source.kind === 'video' && toggleRow('Include source audio', o.audio !== false, (v) => (o.audio = v)),
     ...(fmt.animated && app.source.kind === 'video' ? rangeControls(app) : []),
     h(
@@ -584,6 +585,8 @@ function exportSection(app: App): HTMLElement[] {
       h('button', { class: 'btn accent', onclick: () => app.exports.exportCurrent() }, t('Export {fmt}', { fmt: fmt.label.split(' ')[0] })),
       h('button', { class: 'btn', title: t('Copy PNG to clipboard'), onclick: () => app.exports.copyImage() }, t('Copy')),
     ),
+    app.exports.canShareFiles() &&
+      h('button', { class: 'btn share-btn', title: t('Send to another app'), onclick: () => app.exports.share() }, t('Share…')),
     h('button', { class: 'btn ghost small', onclick: () => app.exports.batch() }, t('Batch process images → ZIP…')),
   ]);
 }

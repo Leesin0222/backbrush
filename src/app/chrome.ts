@@ -28,6 +28,7 @@ export class Chrome {
         'div',
         { class: 'group presets' },
         presetSel,
+        h('button', { class: 'btn small icon-btn', title: t('Browse presets (P)'), 'aria-label': t('Browse presets'), onclick: () => app.presetGallery.toggle() }, '▦'),
         h('button', { class: 'btn small', title: t('Save current settings as a preset'), onclick: () => app.presets.save() }, t('Save')),
         h('button', { class: 'btn small ghost', title: t('Copy a link to this look'), onclick: () => app.presets.copyLink() }, t('Copy link')),
         h('button', { class: 'btn small ghost hide-narrow', title: t('Import preset (.json)'), onclick: () => app.presets.importFile() }, t('Import')),
@@ -50,6 +51,9 @@ export class Chrome {
             app.relocalize();
           },
         }, getLang() === 'ko' ? 'EN' : '한국어'),
+        app.pwa.canInstall
+          ? h('button', { class: 'btn small ghost', title: t('Install Backbrush as an app (works offline)'), onclick: () => app.pwa.install() }, t('Install app'))
+          : null,
         h('button', { class: 'btn small accent', title: t('Export (⌘E)'), onclick: () => app.exports.exportCurrent() }, t('Export')),
       ),
     );

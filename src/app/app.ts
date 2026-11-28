@@ -2,13 +2,15 @@ import { isAnimated, type Settings } from '../engine/settings';
 import { Chrome } from './chrome';
 import { clear, pickFiles, toast } from './dom';
 import { ExportController } from './export-controller';
-import type { ExportOptions } from './exporter';
+import { probeVideoFormats, type ExportOptions } from './exporter';
 import { Gallery } from './gallery';
 import { t } from './i18n';
 import { bindInput } from './input';
 import { KeyframeController } from './keyframes-ui';
 import { MaskController } from './mask';
 import { PaletteLibrary } from './palette-library';
+import { PresetGallery } from './preset-gallery';
+import { Pwa } from './pwa';
 import { BUILTIN_PRESETS } from './presets';
 import { PresetController } from './presets-controller';
 import { looksLikeProject, ProjectController } from './project';
@@ -66,8 +68,12 @@ export class App {
   readonly chrome = new Chrome(this);
   readonly mask: MaskController;
   readonly palettes = new PaletteLibrary(this);
+  readonly presetGallery = new PresetGallery(this);
+  readonly pwa = new Pwa(this);
   /** Whether WebGL2 previews are possible on this device. */
   gpuSupported = false;
+  /** Video formats this browser can encode (filled in at startup). */
+  videoFormats: Record<'mp4' | 'webm', boolean> = { mp4: true, webm: true };
   exporting = false;
 
   private readonly sidebar = document.getElementById('sidebar')!;
@@ -101,12 +107,19 @@ export class App {
     this.localizeStatic();
     bindInput(this);
     this.bindDraftMode();
+    void probeVideoFormats().then((f) => {
+      this.videoFormats = f;
+      this.refresh(true);
+    });
     void this.renderer.gpuReady.then((ok) => {
       this.gpuSupported = ok;
       this.refresh(true);
     });
     this.presets.applyFromUrl();
-    void this.loadDemo();
+    // a file shared from another app replaces the sample
+    void this.pwa.start().then((shared) => {
+      if (!shared) void this.loadDemo();
+    });
     requestAnimationFrame((time) => this.tick(time));
   }
 

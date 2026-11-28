@@ -98,13 +98,13 @@ export function rangeRow(o: RangeOpts): HTMLElement {
 export function selectRow(
   label: string,
   value: string,
-  options: { value: string; label: string; group?: string }[],
+  options: { value: string; label: string; group?: string; disabled?: boolean }[],
   onChange: (v: string) => void,
 ): HTMLElement {
   const sel = h('select', { onchange: () => onChange(sel.value) });
   const groups = new Map<string, HTMLOptGroupElement>();
   for (const o of options) {
-    const opt = h('option', { value: o.value }, t(o.label));
+    const opt = h('option', { value: o.value, disabled: o.disabled }, t(o.label) + (o.disabled ? ` (${t('not supported here')})` : ''));
     if (o.group) {
       let g = groups.get(o.group);
       if (!g) {

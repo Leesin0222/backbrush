@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { canEncode } from './helpers';
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -34,11 +35,15 @@ async function openVideo(page: Page): Promise<void> {
 }
 
 test('share links carry a look to a fresh page', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await boot(page);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (text: string) => {
+      (window as unknown as { __copied: string }).__copied = text;
+    };
+  });
   await page.locator('.preset-select').selectOption({ label: 'Handheld LCD' });
   await page.getByRole('button', { name: 'Copy link' }).click();
-  const url = await page.evaluate(() => navigator.clipboard.readText());
+  const url = await page.evaluate(() => (window as unknown as { __copied: string }).__copied);
   expect(url).toMatch(/#look=1[\w-]+$/);
 
   const other = await context.newPage();
@@ -102,6 +107,7 @@ test('palette library: gradients and pasted hex codes', async ({ page }) => {
 
 test('video: detects fps, exports a trimmed WebM with audio', async ({ page }) => {
   await boot(page);
+  test.skip(!(await canEncode(page, 'vp8')) && !(await canEncode(page, 'vp09.00.10.08')), 'this browser has no VP8/VP9 encoder');
   await openVideo(page);
   await openSection(page, 'animation');
   await expect(page.locator('details[data-id="animation"] .row.range', { hasText: 'Frame rate' }).locator('.val')).toHaveText('24 fps', { timeout: 10_000 });
@@ -174,13 +180,20 @@ test('GPU preview matches the CPU renderer', async ({ page }) => {
 });
 
 test.describe('mobile', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 3 });
 
-  test('fits the screen and pinch-zooms the canvas', async ({ page }) => {
+  test('fits a phone screen', async ({ page }) => {
     const errors = await boot(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     await expect(page.getByRole('button', { name: 'Open…' })).toBeVisible();
+    await expect(page.locator('.viewer-canvas')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('pinch-zooms the canvas', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'multi-touch is driven through the Chrome DevTools protocol');
+    await boot(page);
     const before = parseInt((await page.locator('#zoom-label').textContent())!, 10);
     const box = (await page.locator('.viewer-canvas').boundingBox())!;
     const cx = box.x + box.width / 2;
@@ -198,6 +211,53 @@ test.describe('mobile', () => {
     for (let d = 40; d <= 120; d += 10) await touch('touchMove', d);
     await touch('touchEnd', 0);
     await expect.poll(async () => parseInt((await page.locator('#zoom-label').textContent())!, 10)).toBeGreaterThan(before * 2);
-    expect(errors).toEqual([]);
   });
+});
+
+test('preset gallery applies a preset', async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press('p');
+  await expect(page.locator('.gallery .tile')).toHaveCount(15);
+  // thumbnails actually render
+  await expect.poll(() => page.locator('.gallery .tile canvas').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(1);
+  await page.locator('.tile[title="CMYK Print"]').click();
+  await expect(page.locator('.gallery')).toHaveCount(0);
+  await expect(page.locator('details[data-id="dither"] .algo-picker select')).toHaveValue('cmyk');
+});
+
+test('share sends the exported file to the system share sheet', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __shared: File[] };
+    navigator.canShare = () => true;
+    navigator.share = async (data?: ShareData) => {
+      w.__shared = (data?.files ?? []) as File[];
+    };
+  });
+  await page.locator('details[data-id="export"] > summary').click();
+  // the button appears once the panel re-renders with share support
+  await page.locator('details[data-id="export"] select').first().selectOption('png');
+  await page.getByRole('button', { name: 'Share…' }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __shared?: File[] }).__shared?.[0]?.name)).toBe('backbrush-sample-dithered.png');
+});
+
+test('installable and works offline', async ({ page, context, browserName }) => {
+  await boot(page);
+  const manifest = await page.evaluate(async () => {
+    const href = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href;
+    return (await fetch(href)).json();
+  });
+  expect(manifest.name).toBe('Backbrush');
+  expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
+  test.skip(browserName !== 'chromium', 'Playwright drives service workers in Chromium only');
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload(); // now controlled by the worker
+  await expect(page.locator('#status')).toHaveText(/ms/);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/);
+  await expect(page.locator('details[data-id="source"] .info')).toContainText('backbrush-sample');
+  await context.setOffline(false);
 });

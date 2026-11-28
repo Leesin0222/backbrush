@@ -140,7 +140,8 @@ export class Source {
    */
   detectFps(): Promise<number> {
     const v = this.video;
-    if (!v || this.kind !== 'video' || !('requestVideoFrameCallback' in v)) return Promise.resolve(0);
+    if (!v || this.kind !== 'video') return Promise.resolve(0);
+    if (!('requestVideoFrameCallback' in v)) return this.detectFpsByCounting(v);
     const version = this.version;
     return new Promise((resolve) => {
       const steps: number[] = [];
@@ -150,10 +151,7 @@ export class Source {
         if (finished) return;
         finished = true;
         const step = Math.min(...steps.filter((d) => d > 0.004));
-        let fps = Number.isFinite(step) ? 1 / step : 0;
-        const common = [12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
-        const near = common.find((c) => Math.abs(c - fps) / c < 0.03);
-        fps = near ?? Math.round(fps);
+        const fps = snapFps(Number.isFinite(step) ? 1 / step : 0);
         if (version === this.version) this.fps = fps;
         resolve(fps);
       };
@@ -166,6 +164,34 @@ export class Source {
       };
       v.requestVideoFrameCallback(cb);
       setTimeout(finish, 3000);
+    });
+  }
+
+  /** Current frame scaled to exactly w×h (not cached; used for thumbnails). */
+  grabAt(w: number, h: number): Grab | null {
+    if (!this.el || !this.width) return null;
+    return drawScaled(this.el, w, h, this.scratch, this.sctx);
+  }
+
+  /**
+   * Fallback for browsers without requestVideoFrameCallback (Firefox): count decoded
+   * frames over a stretch of playback.
+   */
+  private detectFpsByCounting(v: HTMLVideoElement): Promise<number> {
+    const quality = () => v.getVideoPlaybackQuality?.().totalVideoFrames ?? NaN;
+    const version = this.version;
+    const f0 = quality();
+    const t0 = v.currentTime;
+    if (!Number.isFinite(f0)) return Promise.resolve(0);
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        const frames = quality() - f0;
+        const secs = v.currentTime - t0;
+        if (version !== this.version || frames < 6 || secs <= 0.2) return resolve(0);
+        const fps = snapFps(frames / secs);
+        this.fps = fps;
+        resolve(fps);
+      }, 1200);
     });
   }
 
@@ -183,6 +209,13 @@ export class Source {
       v.currentTime = target;
     });
   }
+}
+
+/** Rounds a measured rate to the nearest common video frame rate. */
+function snapFps(fps: number): number {
+  if (!fps) return 0;
+  const common = [12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
+  return common.find((c) => Math.abs(c - fps) / c < 0.04) ?? Math.round(fps);
 }
 
 function drawScaled(

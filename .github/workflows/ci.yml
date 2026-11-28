@@ -12,7 +12,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,8 +32,12 @@ jobs:
       - name: Build
         run: npm run build
 
-      # E2E runs in the runner's preinstalled Google Chrome (needed for H.264/AAC WebCodecs).
-      - name: E2E tests
+      # Chrome comes preinstalled on the runner (Playwright's Chromium lacks H.264);
+      # Firefox and WebKit (Safari's engine) are Playwright builds.
+      - name: Install Firefox and WebKit
+        run: npx playwright install --with-deps firefox webkit
+
+      - name: E2E tests (Chrome, Firefox, WebKit)
         run: npm run e2e
 
       - name: Upload Playwright report

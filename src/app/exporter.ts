@@ -82,6 +82,25 @@ export async function encodeGif(src: FrameStream, scale: number, onProgress: Pro
   return new Blob([gif.finish() as BlobPart], { type: 'image/gif' });
 }
 
+/** Which animated formats this browser can encode (probed once, at a small size). */
+export async function probeVideoFormats(): Promise<Record<VideoFormat, boolean>> {
+  const out: Record<VideoFormat, boolean> = { mp4: false, webm: false };
+  if (!videoSupported()) return out;
+  for (const fmt of ['mp4', 'webm'] as VideoFormat[]) {
+    for (const c of VIDEO_CODECS[fmt]) {
+      try {
+        if ((await VideoEncoder.isConfigSupported({ codec: c.config, width: 640, height: 360, bitrate: 2_000_000, framerate: 24 })).supported) {
+          out[fmt] = true;
+          break;
+        }
+      } catch {
+        /* unsupported */
+      }
+    }
+  }
+  return out;
+}
+
 export function videoSupported(): boolean {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
 }

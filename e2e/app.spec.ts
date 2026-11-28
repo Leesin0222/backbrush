@@ -1,6 +1,7 @@
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { canEncode } from './helpers';
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -70,6 +71,7 @@ test('exports PNG, SVG and an animated GIF', async ({ page }) => {
 
 test('video in → MP4 out, with the source audio track', async ({ page }) => {
   const errors = await boot(page);
+  test.skip(!(await canEncode(page, 'avc1.42001f')), 'this browser has no H.264 encoder');
   await openFile(page, fixture('clip.webm'));
   await expect(page.locator('details[data-id="source"] .info')).toContainText('VIDEO clip.webm');
   const mp4 = await exportAs(page, 'mp4');
