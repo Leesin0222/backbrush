@@ -143,6 +143,23 @@ export class App {
 
   requestRender(): void {
     this.dirty = true;
+    // rAF drives rendering, but browsers pause it for pages they consider hidden
+    // (Firefox does this aggressively), so a timer makes sure the frame still happens
+    if (!this.kickTimer) {
+      this.kickTimer = window.setTimeout(() => {
+        this.kickTimer = 0;
+        this.maybeRenderPreview();
+      }, 60);
+    }
+  }
+
+  private kickTimer = 0;
+
+  private maybeRenderPreview(): void {
+    if (this.dirty && !this.previewBusy && !this.exporting) {
+      this.dirty = false;
+      void this.renderPreview();
+    }
   }
 
   private renderSidebar(): void {
@@ -321,10 +338,7 @@ export class App {
         this.chrome.updateTimeline();
       }
     }
-    if (this.dirty && !this.previewBusy && !this.exporting) {
-      this.dirty = false;
-      void this.renderPreview();
-    }
+    this.maybeRenderPreview();
   }
 
   /** Time snapped to the animation frame grid, so preview matches export exactly. */
@@ -420,6 +434,8 @@ export class App {
       console.error(e);
     } finally {
       this.previewBusy = false;
+      // settings may have changed while this frame rendered
+      if (this.dirty) this.requestRender();
     }
   }
 
