@@ -16,6 +16,8 @@ export class Source {
   height = 0;
   /** Bumped whenever the content changes, for caching. */
   version = 0;
+  /** Detected frame rate of a video source (0 when unknown). */
+  fps = 0;
   el: HTMLCanvasElement | HTMLImageElement | ImageBitmap | HTMLVideoElement | null = null;
   /** Original bytes of the source (for projects and audio). Null for the camera. */
   file: Blob | null = null;
@@ -47,6 +49,7 @@ export class Source {
     this.stream = null;
     this.cache.clear();
     this.file = null;
+    this.fps = 0;
     this.version++;
   }
 
@@ -129,6 +132,41 @@ export class Source {
       if (this.cache.size > 3) this.cache.delete(this.cache.keys().next().value!);
     }
     return grab;
+  }
+
+  /**
+   * Measures a playing video's frame rate from requestVideoFrameCallback timestamps.
+   * Uses the smallest frame-to-frame step, which is robust to dropped frames.
+   */
+  detectFps(): Promise<number> {
+    const v = this.video;
+    if (!v || this.kind !== 'video' || !('requestVideoFrameCallback' in v)) return Promise.resolve(0);
+    const version = this.version;
+    return new Promise((resolve) => {
+      const steps: number[] = [];
+      let last = -1;
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        const step = Math.min(...steps.filter((d) => d > 0.004));
+        let fps = Number.isFinite(step) ? 1 / step : 0;
+        const common = [12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
+        const near = common.find((c) => Math.abs(c - fps) / c < 0.03);
+        fps = near ?? Math.round(fps);
+        if (version === this.version) this.fps = fps;
+        resolve(fps);
+      };
+      const cb = (_now: number, meta: VideoFrameCallbackMetadata) => {
+        if (finished || version !== this.version) return finish();
+        if (last >= 0) steps.push(meta.mediaTime - last);
+        last = meta.mediaTime;
+        if (steps.length >= 16) finish();
+        else v.requestVideoFrameCallback(cb);
+      };
+      v.requestVideoFrameCallback(cb);
+      setTimeout(finish, 3000);
+    });
   }
 
   seek(t: number): Promise<void> {

@@ -1,6 +1,7 @@
 import { ALGORITHMS, CATEGORY_LABELS, type Category } from '../engine/dither';
 import type { App } from './app';
 import { h } from './dom';
+import { t } from './i18n';
 
 /** CSS size of each tile; the crop inside is shown at true scale (1 dithered px = pixelSize CSS px). */
 const TILE_W = 208;
@@ -53,7 +54,7 @@ export class Gallery {
       h(
         'section',
         {},
-        h('h4', {}, CATEGORY_LABELS[cat]),
+        h('h4', {}, t(CATEGORY_LABELS[cat])),
         h(
           'div',
           { class: 'gallery-grid' },
@@ -87,9 +88,9 @@ export class Gallery {
         h(
           'header',
           {},
-          h('h3', {}, 'Algorithms'),
-          h('span', { class: 'hint' }, `True-scale crop of the current view with your palette, adjustments and effects · Esc to close`),
-          h('button', { class: 'btn icon', title: 'Close', onclick: () => this.close() }, '×'),
+          h('h3', {}, t('Algorithms')),
+          h('span', { class: 'hint' }, t('True-scale crop of the current view with your palette, adjustments and effects · Esc to close')),
+          h('button', { class: 'btn icon', title: t('Close'), 'aria-label': t('Close'), onclick: () => this.close() }, '×'),
         ),
         h('div', { class: 'gallery-body' }, ...sections),
       ),

@@ -6,7 +6,7 @@ export interface SvgOptions {
   scale: number;
   /** Omit the most common colour and leave it transparent. */
   transparentBackground: boolean;
-  /** Only emit the darkest colour — for plotters, vinyl cutters and embroidery. */
+  /** Only emit the darkest colour (for plotters, vinyl cutters and embroidery). */
   darkestOnly: boolean;
 }
 

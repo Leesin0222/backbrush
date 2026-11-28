@@ -1,5 +1,6 @@
 import type { ParamDef, ParamValue } from '../engine/params';
 import { h } from './dom';
+import { t } from './i18n';
 
 function decimals(step: number): number {
   if (step >= 1) return 0;
@@ -37,14 +38,14 @@ export interface RangeOpts {
 export function rangeRow(o: RangeOpts): HTMLElement {
   const dec = decimals(o.step);
   const fmt = (v: number) => v.toFixed(dec) + (o.unit ?? '');
-  const val = h('button', { class: 'val', type: 'button', title: 'Click to type a value' }, fmt(o.value));
+  const val = h('button', { class: 'val', type: 'button', title: t('Click to type a value') }, fmt(o.value));
   const input = h('input', { type: 'range', min: o.min, max: o.max, step: o.step, value: String(o.value), 'aria-label': o.label });
   let diamond: HTMLButtonElement | null = null;
   const setDiamond = (st: KeyState) => {
     if (!diamond) return;
     diamond.className = `kf ${st}`;
     diamond.textContent = st === 'key' ? '◆' : '◇';
-    diamond.title = st === 'key' ? 'Remove keyframe here' : st === 'track' ? 'Add keyframe here' : 'Animate: add a keyframe at the playhead';
+    diamond.title = t(st === 'key' ? 'Remove keyframe here' : st === 'track' ? 'Add keyframe here' : 'Animate: add a keyframe at the playhead');
   };
   const show = (v: number) => {
     input.value = String(v);
@@ -76,7 +77,7 @@ export function rangeRow(o: RangeOpts): HTMLElement {
     edit.focus();
     edit.select();
   });
-  const label = h('span', { class: 'label', title: o.hint ?? (o.def !== undefined ? 'Double-click to reset' : '') }, o.label);
+  const label = h('span', { class: 'label', title: o.hint ? t(o.hint) : o.def !== undefined ? t('Double-click to reset') : '' }, t(o.label));
   if (o.def !== undefined) label.addEventListener('dblclick', () => set(o.def!));
   if (o.kf) {
     diamond = h('button', { type: 'button', onclick: () => o.kf!.toggle() });
@@ -103,11 +104,11 @@ export function selectRow(
   const sel = h('select', { onchange: () => onChange(sel.value) });
   const groups = new Map<string, HTMLOptGroupElement>();
   for (const o of options) {
-    const opt = h('option', { value: o.value }, o.label);
+    const opt = h('option', { value: o.value }, t(o.label));
     if (o.group) {
       let g = groups.get(o.group);
       if (!g) {
-        g = h('optgroup', { label: o.group });
+        g = h('optgroup', { label: t(o.group) });
         groups.set(o.group, g);
         sel.append(g);
       }
@@ -115,17 +116,35 @@ export function selectRow(
     } else sel.append(opt);
   }
   sel.value = value;
-  return h('label', { class: 'row select' }, h('span', { class: 'label' }, label), sel);
+  return h('label', { class: 'row select' }, h('span', { class: 'label' }, t(label)), sel);
 }
 
 export function toggleRow(label: string, value: boolean, onChange: (v: boolean) => void): HTMLElement {
   const input = h('input', { type: 'checkbox', checked: value, onchange: () => onChange(input.checked) });
-  return h('label', { class: 'row toggle' }, h('span', { class: 'label' }, label), input, h('span', { class: 'switch' }));
+  return h('label', { class: 'row toggle' }, h('span', { class: 'label' }, t(label)), input, h('span', { class: 'switch' }));
 }
 
 export function colorRow(label: string, value: string, onChange: (v: string) => void): HTMLElement {
   const input = h('input', { type: 'color', value, oninput: () => onChange(input.value) });
-  return h('label', { class: 'row color' }, h('span', { class: 'label' }, label), input);
+  return h('label', { class: 'row color' }, h('span', { class: 'label' }, t(label)), input);
+}
+
+/** Single-line text input; `onChange` fires as the user types (debounced). */
+export function textRow(label: string, value: string, maxLength: number, onChange: (v: string) => void): HTMLElement {
+  let timer = 0;
+  const input = h('input', {
+    type: 'text',
+    class: 'text-input',
+    value,
+    maxLength,
+    spellcheck: false,
+    oninput: () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => onChange(input.value), 250);
+    },
+  });
+  input.addEventListener('keydown', (e) => e.stopPropagation());
+  return h('label', { class: 'row text' }, h('span', { class: 'label' }, t(label)), input);
 }
 
 export function segmented(value: string, options: [string, string][], onChange: (v: string) => void): HTMLElement {
@@ -141,7 +160,7 @@ export function segmented(value: string, options: [string, string][], onChange: 
           onChange(v);
         },
         'data-v': v,
-      }, l),
+      }, t(l)),
     );
   }
   return wrap;
@@ -174,5 +193,7 @@ export function paramControl(
       return toggleRow(def.label, typeof value === 'boolean' ? value : def.default, onChange);
     case 'color':
       return colorRow(def.label, typeof value === 'string' ? value : def.default, onChange);
+    case 'text':
+      return textRow(def.label, typeof value === 'string' ? value : def.default, def.maxLength, onChange);
   }
 }

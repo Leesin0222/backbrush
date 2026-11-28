@@ -1,4 +1,6 @@
 import type { Frame } from '../engine/effects';
+import { t } from './i18n';
+import type { MaskController } from './mask';
 
 /**
  * Zoomable, pannable canvas that shows the dithered output scaled with
@@ -20,6 +22,9 @@ export class Viewer {
   compare = false;
   split = 0.5;
   onZoom: (z: number) => void = () => {};
+  private paint: MaskController | null = null;
+  /** Last pointer position (CSS px) for the brush cursor. */
+  private hover: { x: number; y: number } | null = null;
   private raf = 0;
 
   constructor(host: HTMLElement) {
@@ -29,6 +34,18 @@ export class Viewer {
     this.ctx = this.canvas.getContext('2d')!;
     new ResizeObserver(() => this.resize()).observe(host);
     this.bindInput();
+  }
+
+  /** Enables mask painting with the given controller (null to stop). */
+  setPaint(mask: MaskController | null): void {
+    this.paint = mask;
+    this.canvas.classList.toggle('painting', !!mask);
+    this.requestDraw();
+  }
+
+  /** Screen (CSS px, relative to the canvas) → source image coordinates. */
+  toImage(sx: number, sy: number): { x: number; y: number } {
+    return { x: (sx - this.ox) / this.zoom, y: (sy - this.oy) / this.zoom };
   }
 
   hasOutput(): boolean {
@@ -186,8 +203,27 @@ export class Viewer {
       ctx.fillRect(x + 8, y + 8, 74, 20);
       ctx.fillRect(x + w - 82, y + 8, 74, 20);
       ctx.fillStyle = '#fff';
-      ctx.fillText('ORIGINAL', x + 45, y + 22);
-      ctx.fillText('DITHERED', x + w - 45, y + 22);
+      ctx.fillText(t('ORIGINAL'), x + 45, y + 22);
+      ctx.fillText(t('DITHERED'), x + w - 45, y + 22);
+    }
+
+    if (this.paint) {
+      const ov = this.paint.overlayCanvas();
+      if (ov) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(ov, x, y, w, h);
+      }
+      if (this.hover) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(this.hover.x, this.hover.y, this.paint.brush / 2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.beginPath();
+        ctx.arc(this.hover.x, this.hover.y, this.paint.brush / 2 + 1.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
   }
 
@@ -203,28 +239,88 @@ export class Viewer {
       },
       { passive: false },
     );
-    let drag: { x: number; y: number; ox: number; oy: number; mode: 'pan' | 'split' } | null = null;
+    type Drag = { x: number; y: number; ox: number; oy: number; mode: 'pan' | 'split' | 'paint' };
+    let drag: Drag | null = null;
+    // active touch/pen/mouse pointers, for two-finger pinch-zoom and pan
+    const pointers = new Map<number, { x: number; y: number }>();
+    let pinch: { dist: number; zoom: number; cx: number; cy: number; ox: number; oy: number } | null = null;
+    const local = (e: PointerEvent) => {
+      const r = c.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const pinchState = () => {
+      const [a, b] = [...pointers.values()];
+      return { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    };
+
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, local(e));
+      if (pointers.size === 2) {
+        // second finger: switch to pinch, cancelling any stroke/drag
+        if (drag?.mode === 'paint') this.paint?.endStroke();
+        drag = null;
+        const p = pinchState();
+        pinch = { ...p, zoom: this.zoom, ox: this.ox, oy: this.oy };
+        return;
+      }
+      if (pointers.size > 2) return;
+      const pos = local(e);
+      if (this.paint && e.button === 0 && !e.altKey) {
+        drag = { x: e.clientX, y: e.clientY, ox: this.ox, oy: this.oy, mode: 'paint' };
+        const ip = this.toImage(pos.x, pos.y);
+        this.paint.stroke(ip.x, ip.y, this.zoom, true);
+        return;
+      }
       const splitting = this.compare && e.button === 0 && !e.altKey && !e.shiftKey;
       drag = { x: e.clientX, y: e.clientY, ox: this.ox, oy: this.oy, mode: splitting ? 'split' : 'pan' };
       if (splitting) this.moveSplit(e);
       c.classList.add('dragging');
     });
     c.addEventListener('pointermove', (e) => {
+      const pos = local(e);
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, pos);
+      if (this.paint && e.pointerType === 'mouse') {
+        this.hover = pos;
+        this.requestDraw();
+      }
+      if (pinch && pointers.size === 2) {
+        const p = pinchState();
+        const nz = Math.min(64, Math.max(0.02, (pinch.zoom * p.dist) / pinch.dist));
+        // keep the image point under the original midpoint under the current midpoint
+        this.ox = p.cx - ((pinch.cx - pinch.ox) * nz) / pinch.zoom;
+        this.oy = p.cy - ((pinch.cy - pinch.oy) * nz) / pinch.zoom;
+        this.zoom = nz;
+        this.fitted = false;
+        this.onZoom(this.zoom);
+        this.requestDraw();
+        return;
+      }
       if (!drag) return;
+      if (drag.mode === 'paint') {
+        const ip = this.toImage(pos.x, pos.y);
+        this.paint?.stroke(ip.x, ip.y, this.zoom, false);
+        return;
+      }
       if (drag.mode === 'split') return this.moveSplit(e);
       this.ox = drag.ox + e.clientX - drag.x;
       this.oy = drag.oy + e.clientY - drag.y;
       this.fitted = false;
       this.requestDraw();
     });
-    const end = () => {
+    const end = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (drag?.mode === 'paint') this.paint?.endStroke();
       drag = null;
       c.classList.remove('dragging');
     };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
+    c.addEventListener('pointerleave', () => {
+      this.hover = null;
+      if (this.paint) this.requestDraw();
+    });
     c.addEventListener('dblclick', () => this.fit());
   }
 

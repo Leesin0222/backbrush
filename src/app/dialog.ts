@@ -1,4 +1,5 @@
 import { h } from './dom';
+import { t } from './i18n';
 
 interface DialogOpts {
   title: string;
@@ -41,8 +42,8 @@ function open(o: DialogOpts): Promise<string | null> {
         h(
           'div',
           { class: 'btn-row' },
-          h('button', { type: 'button', class: 'btn ghost', onclick: () => done(null) }, 'Cancel'),
-          h('button', { type: 'submit', class: `btn ${o.danger ? 'danger-fill' : 'accent'}` }, o.confirm ?? 'OK'),
+          h('button', { type: 'button', class: 'btn ghost', onclick: () => done(null) }, t('Cancel')),
+          h('button', { type: 'submit', class: `btn ${o.danger ? 'danger-fill' : 'accent'}` }, t(o.confirm ?? 'OK')),
         ),
       ),
     );
@@ -56,9 +57,77 @@ function open(o: DialogOpts): Promise<string | null> {
 }
 
 export function askText(title: string, value = '', message?: string): Promise<string | null> {
-  return open({ title, message, input: { value }, confirm: 'Save' });
+  return open({ title: t(title), message: message && t(message), input: { value }, confirm: 'Save' });
 }
 
 export async function askConfirm(title: string, message?: string, confirm = 'Delete'): Promise<boolean> {
-  return (await open({ title, message, confirm, danger: true })) !== null;
+  return (await open({ title, message: message && t(message), confirm, danger: true })) !== null;
+}
+
+export interface ProgressDialog {
+  progress: (done: number, total: number) => void;
+  label: (text: string) => void;
+  close: () => void;
+}
+
+/** Modal progress bar with a Cancel button. */
+export function progressDialog(title: string, onCancel: () => void): ProgressDialog {
+  const bar = h('div', { class: 'bar-fill' });
+  const label = h('div', { class: 'mono' }, t('Preparing…'));
+  const el = h(
+    'div',
+    { class: 'modal-backdrop' },
+    h(
+      'div',
+      { class: 'modal', role: 'dialog', 'aria-label': title },
+      h('h3', {}, title),
+      h('div', { class: 'bar' }, bar),
+      label,
+      h('button', { class: 'btn ghost', onclick: onCancel }, t('Cancel')),
+    ),
+  );
+  document.body.append(el);
+  return {
+    progress: (d, total) => {
+      bar.style.width = `${(d / total) * 100}%`;
+      label.textContent = `${d} / ${total}`;
+    },
+    label: (text) => (label.textContent = text),
+    close: () => el.remove(),
+  };
+}
+
+/** Shows a read-only value (e.g. a share link) with a Copy button. */
+export function showCopyDialog(title: string, value: string, message?: string): void {
+  const input = h('input', { type: 'text', class: 'text-input', value, readOnly: true });
+  const el = h(
+    'div',
+    { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && el.remove() },
+    h(
+      'div',
+      { class: 'modal', role: 'dialog', 'aria-label': title },
+      h('h3', {}, title),
+      message ? h('p', { class: 'hint' }, message) : null,
+      input,
+      h(
+        'div',
+        { class: 'btn-row' },
+        h('button', { class: 'btn ghost', onclick: () => el.remove() }, t('Close')),
+        h('button', {
+          class: 'btn accent',
+          onclick: async () => {
+            input.select();
+            try {
+              await navigator.clipboard.writeText(value);
+            } catch {
+              document.execCommand('copy');
+            }
+            el.remove();
+          },
+        }, t('Copy')),
+      ),
+    ),
+  );
+  document.body.append(el);
+  input.select();
 }

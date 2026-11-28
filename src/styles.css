@@ -785,24 +785,6 @@ input[type='range']:disabled {
   transition: width 0.1s;
 }
 
-@media (max-width: 760px) {
-  #layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: 55vh minmax(0, 1fr);
-  }
-  #workspace {
-    grid-row: 1;
-  }
-  #sidebar {
-    grid-row: 2;
-    border-right: 0;
-    border-top: 1px solid var(--line);
-  }
-  #topbar .group:first-of-type .btn {
-    display: none;
-  }
-}
-
 #status.draft {
   color: var(--warn);
 }
@@ -1093,4 +1075,215 @@ input[type='range']:disabled {
 
 .kf-chip:hover {
   background: rgba(255, 181, 74, 0.12);
+}
+
+.viewer-canvas.painting {
+  cursor: none;
+}
+
+/* ───────── palette library ───────── */
+.library-btn {
+  align-self: flex-start;
+}
+
+.pal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.pal-card {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.pal-card:hover,
+.pal-card:focus-visible {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.pal-card.current {
+  border-color: var(--accent);
+}
+
+.strip {
+  display: flex;
+  height: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.strip span {
+  flex: 1;
+}
+
+.strip.big {
+  height: 30px;
+  margin-top: 8px;
+}
+
+.grad-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.grad-row .text-input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.grad-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.grad-row .steps input[type='range'] {
+  width: 120px;
+}
+
+.pal-panel textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--mono);
+  margin-bottom: 8px;
+}
+
+.row.text {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* ───────── timeline range ───────── */
+#range-shade {
+  position: absolute;
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%);
+  background: rgba(200, 255, 60, 0.35);
+  border-radius: 3px;
+  pointer-events: none;
+  display: none;
+}
+
+/* ───────── small screens & touch ───────── */
+@media (max-width: 760px) {
+  #layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: 52vh minmax(0, 1fr);
+  }
+  #workspace {
+    grid-row: 1;
+  }
+  #sidebar {
+    grid-row: 2;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+  }
+  #topbar {
+    gap: 8px;
+    padding: 0 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #topbar::-webkit-scrollbar {
+    display: none;
+  }
+  .brand {
+    padding-right: 0;
+  }
+  .brand-name,
+  .hide-narrow {
+    display: none !important;
+  }
+  .preset-select {
+    min-width: 120px;
+  }
+  #timeline {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  #timeline #time {
+    min-width: 0;
+    font-size: 10px;
+  }
+  #hint {
+    display: none;
+  }
+  .gallery {
+    padding: 6px;
+  }
+  .gallery-panel header .hint {
+    display: none;
+  }
+  .gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+  .tile-img {
+    width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 208 / 136;
+  }
+  .modal {
+    width: calc(100vw - 32px);
+  }
+}
+
+@media (pointer: coarse) {
+  input[type='range'] {
+    height: 28px;
+  }
+  input[type='range']::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: -9.5px;
+    border-radius: 50%;
+  }
+  input[type='range']::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+  }
+  .btn {
+    min-height: 36px;
+  }
+  .btn.icon {
+    width: 36px;
+    height: 36px;
+  }
+  .btn.icon.tiny {
+    width: 30px;
+    height: 30px;
+  }
+  .kf {
+    opacity: 1;
+    width: 24px;
+    font-size: 13px;
+  }
+  select,
+  .text-input,
+  .num-input {
+    font-size: 16px; /* prevents iOS zoom-on-focus */
+  }
+  .section > summary {
+    padding: 14px;
+  }
+}
+
+/* Korean wraps at word boundaries, not mid-syllable-block */
+:lang(ko) body {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }

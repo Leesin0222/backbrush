@@ -82,6 +82,11 @@ export class Quantizer {
     this.spacingLinear = this.computeSpacing(this.lin);
   }
 
+  /** OKLab coordinates of palette entry `i`. */
+  labOf(i: number): [number, number, number] {
+    return [this.lab[i * 3], this.lab[i * 3 + 1], this.lab[i * 3 + 2]];
+  }
+
   private lumaOf(i: number): number {
     return luma(this.rgb[i * 3], this.rgb[i * 3 + 1], this.rgb[i * 3 + 2]);
   }
@@ -305,4 +310,27 @@ export function getQuantizer(colors: string[], mode: DistanceMode): Quantizer {
     quantizerCache.set(key, q);
   }
   return q;
+}
+
+/** `n` colours evenly interpolated through `stops` in OKLab (perceptually even steps). */
+export function gradientPalette(stops: string[], n: number): string[] {
+  const pts = stops.map((h) => rgbToOklab(...hexToRgb(h)));
+  if (pts.length === 0) return [];
+  if (pts.length === 1 || n <= 1) return [rgbToHex(oklabToRgb(...pts[0]))];
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / (n - 1)) * (pts.length - 1);
+    const k = Math.min(pts.length - 2, Math.floor(t));
+    const f = t - k;
+    const [a, b] = [pts[k], pts[k + 1]];
+    out.push(rgbToHex(oklabToRgb(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)));
+  }
+  return out;
+}
+
+/** Extracts a Lospec slug from a slug or palette URL. */
+export function lospecSlug(input: string): string | null {
+  const s = input.trim().toLowerCase();
+  const m = s.match(/lospec\.com\/palette-list\/([a-z0-9-]+)/) ?? s.match(/^([a-z0-9]+(?:-[a-z0-9]+)*)$/);
+  return m ? m[1].replace(/\.json$/, '') : null;
 }
