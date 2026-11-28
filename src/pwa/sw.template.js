@@ -59,18 +59,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // hashed assets never change: cache first
+  // only our own static files go through the cache; everything else is untouched
+  const path = new URL('./', self.registration.scope).pathname;
+  const rel = url.pathname.startsWith(path) ? url.pathname.slice(path.length) : null;
+  if (rel === null || !PRECACHE.includes(rel)) return;
+
+  // hashed assets never change: cache first. Look up and re-fetch by URL (not by the
+  // original Request): Firefox rejects re-issuing some worker-script requests.
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then(
-      (hit) =>
-        hit ||
-        fetch(req).then((res) => {
-          if (res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        }),
-    ),
+    (async () => {
+      try {
+        const hit = await caches.match(url.href, { ignoreSearch: true });
+        if (hit) return hit;
+      } catch {
+        /* cache unavailable: use the network */
+      }
+      const res = await fetch(url.href, { credentials: 'same-origin' });
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(url.href, copy)).catch(() => {});
+      }
+      return res;
+    })(),
   );
 });
