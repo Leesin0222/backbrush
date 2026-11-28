@@ -237,10 +237,19 @@ export async function encodeVideo(
 
   let failure: Error | null = null;
   const encoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk, meta) => {
+      try {
+        muxer.addVideoChunk(chunk, meta);
+      } catch (e) {
+        // never ship a file with silently dropped frames
+        failure ??= e instanceof Error ? e : new Error(String(e));
+      }
+    },
     error: (e) => (failure = e instanceof Error ? e : new Error(String(e))),
   });
-  encoder.configure({ codec: video.config, width, height, bitrate, framerate: src.fps, latencyMode: 'quality' });
+  // MP4 muxing needs frames in presentation order. Some H.264 encoders (Firefox's)
+  // reorder frames for B-frames in 'quality' mode; 'realtime' keeps them in order.
+  encoder.configure({ codec: video.config, width, height, bitrate, framerate: src.fps, latencyMode: fmt === 'mp4' ? 'realtime' : 'quality' });
   const frameDur = 1_000_000 / src.fps;
   const keyEvery = Math.max(1, Math.round(src.fps * 2));
   const push = (f: Frame, i: number) => {
