@@ -12,7 +12,8 @@ async function boot(page: Page, query = ''): Promise<string[]> {
   await page.goto('/' + query);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/);
+  // the first render can be slow on CPU-only CI browsers (no WebGL)
+  await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/, { timeout: 30_000 });
   return errors;
 }
 

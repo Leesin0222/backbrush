@@ -1,4 +1,5 @@
 import sampleUrl from '../assets/sample.jpg';
+import { blobSource, containerFps } from '../engine/container';
 
 export type SourceKind = 'image' | 'video' | 'camera';
 
@@ -139,7 +140,8 @@ export class Source {
    * Uses the smallest frame-to-frame step, which is robust to dropped frames.
    */
   /**
-   * Estimates a playing video's frame rate. Two measurements are combined:
+   * Finds a video's frame rate: from the container header when possible, otherwise
+   * by measuring playback. The playback estimate combines two measurements:
    * - decoded frames per second of media time (counts every frame, but is off by ±1
    *   frame at each end of the window), and
    * - requestVideoFrameCallback media timestamps, which are exact multiples of the
@@ -151,6 +153,15 @@ export class Source {
     const v = this.video;
     if (!v || this.kind !== 'video') return 0;
     const version = this.version;
+    // the container header is exact and doesn't depend on decode speed
+    if (this.file) {
+      const fromHeader = await containerFps(blobSource(this.file));
+      if (version !== this.version) return 0;
+      if (fromHeader > 0) {
+        this.fps = fromHeader;
+        return fromHeader;
+      }
+    }
     const hasCallbacks = 'requestVideoFrameCallback' in v;
     const [counted, steps] = await Promise.all([countFrames(v, hasCallbacks ? 1500 : 2600), frameSteps(v, 1500)]);
     if (version !== this.version) return 0;
