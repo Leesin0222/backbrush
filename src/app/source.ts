@@ -1,4 +1,5 @@
 import sampleUrl from '../assets/sample.jpg';
+import { blobSource, containerFps } from '../engine/container';
 
 export type SourceKind = 'image' | 'video' | 'camera';
 
@@ -138,35 +139,51 @@ export class Source {
    * Measures a playing video's frame rate from requestVideoFrameCallback timestamps.
    * Uses the smallest frame-to-frame step, which is robust to dropped frames.
    */
-  detectFps(): Promise<number> {
+  /**
+   * Finds a video's frame rate: from the container header when possible, otherwise
+   * by measuring playback. The playback estimate combines two measurements:
+   * - decoded frames per second of media time (counts every frame, but is off by ±1
+   *   frame at each end of the window), and
+   * - requestVideoFrameCallback media timestamps, which are exact multiples of the
+   *   frame duration but skip frames when the page can't paint fast enough.
+   * Among common rates, keep those the timestamps agree with and pick the one closest
+   * to the count.
+   */
+  async detectFps(): Promise<number> {
     const v = this.video;
-    if (!v || this.kind !== 'video' || !('requestVideoFrameCallback' in v)) return Promise.resolve(0);
+    if (!v || this.kind !== 'video') return 0;
     const version = this.version;
-    return new Promise((resolve) => {
-      const steps: number[] = [];
-      let last = -1;
-      let finished = false;
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        const step = Math.min(...steps.filter((d) => d > 0.004));
-        let fps = Number.isFinite(step) ? 1 / step : 0;
-        const common = [12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
-        const near = common.find((c) => Math.abs(c - fps) / c < 0.03);
-        fps = near ?? Math.round(fps);
-        if (version === this.version) this.fps = fps;
-        resolve(fps);
-      };
-      const cb = (_now: number, meta: VideoFrameCallbackMetadata) => {
-        if (finished || version !== this.version) return finish();
-        if (last >= 0) steps.push(meta.mediaTime - last);
-        last = meta.mediaTime;
-        if (steps.length >= 16) finish();
-        else v.requestVideoFrameCallback(cb);
-      };
-      v.requestVideoFrameCallback(cb);
-      setTimeout(finish, 3000);
-    });
+    // the container header is exact and doesn't depend on decode speed
+    if (this.file) {
+      const fromHeader = await containerFps(blobSource(this.file));
+      if (version !== this.version) return 0;
+      if (fromHeader > 0) {
+        this.fps = fromHeader;
+        return fromHeader;
+      }
+    }
+    const hasCallbacks = 'requestVideoFrameCallback' in v;
+    const [counted, steps] = await Promise.all([countFrames(v, hasCallbacks ? 1500 : 2600), frameSteps(v, 1500)]);
+    if (version !== this.version) return 0;
+    // timestamps are millisecond-rounded, so allow a little slack (but not enough to confuse 24 with 25)
+    const fits = (c: number) => steps.length >= 4 && steps.every((st) => Math.round(st * c) >= 1 && Math.abs(st * c - Math.round(st * c)) < 0.025);
+    let fps = 0;
+    if (counted > 0) {
+      const consistent = COMMON_FPS.filter(fits);
+      fps = consistent.length
+        ? consistent.reduce((a, b) => (Math.abs(b - counted) < Math.abs(a - counted) ? b : a))
+        : snapFps(counted);
+    } else if (steps.length) {
+      fps = snapFps(1 / Math.min(...steps));
+    }
+    this.fps = fps;
+    return fps;
+  }
+
+  /** Current frame scaled to exactly w×h (not cached; used for thumbnails). */
+  grabAt(w: number, h: number): Grab | null {
+    if (!this.el || !this.width) return null;
+    return drawScaled(this.el, w, h, this.scratch, this.sctx);
   }
 
   seek(t: number): Promise<void> {
@@ -183,6 +200,59 @@ export class Source {
       v.currentTime = target;
     });
   }
+}
+
+const COMMON_FPS = [12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
+
+/** Rounds a measured rate to the nearest common video frame rate. */
+function snapFps(fps: number): number {
+  if (!fps) return 0;
+  return COMMON_FPS.find((c) => Math.abs(c - fps) / c < 0.04) ?? Math.round(fps);
+}
+
+/** Decoded frames per second of media time, summed over intervals that didn't loop back. */
+function countFrames(v: HTMLVideoElement, windowMs: number): Promise<number> {
+  const read = () => ({ f: v.getVideoPlaybackQuality?.().totalVideoFrames ?? NaN, t: v.currentTime });
+  if (!Number.isFinite(read().f)) return Promise.resolve(0);
+  return new Promise((resolve) => {
+    let prev = read();
+    let frames = 0;
+    let secs = 0;
+    const timer = setInterval(() => {
+      const now = read();
+      if (now.t > prev.t && now.f >= prev.f) {
+        frames += now.f - prev.f;
+        secs += now.t - prev.t;
+      }
+      prev = now;
+    }, 150);
+    setTimeout(() => {
+      clearInterval(timer);
+      resolve(frames >= 6 && secs > 0.3 ? frames / secs : 0);
+    }, windowMs);
+  });
+}
+
+/** Media-time gaps between presented frames, from requestVideoFrameCallback. */
+function frameSteps(v: HTMLVideoElement, windowMs: number): Promise<number[]> {
+  if (!('requestVideoFrameCallback' in v)) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const steps: number[] = [];
+    let last = -1;
+    let done = false;
+    const cb = (_now: number, meta: VideoFrameCallbackMetadata) => {
+      if (done) return;
+      const d = meta.mediaTime - last;
+      if (last >= 0 && d > 0.004) steps.push(d); // skip loop wraps and repeats
+      last = meta.mediaTime;
+      v.requestVideoFrameCallback(cb);
+    };
+    v.requestVideoFrameCallback(cb);
+    setTimeout(() => {
+      done = true;
+      resolve(steps);
+    }, windowMs);
+  });
 }
 
 function drawScaled(
@@ -227,8 +297,11 @@ function loadVideo(url: string): Promise<HTMLVideoElement> {
     v.loop = true;
     v.playsInline = true;
     v.preload = 'auto';
-    v.src = url;
-    v.addEventListener('loadeddata', () => resolve(v), { once: true });
+    // Metadata is enough to size everything; the first frame arrives once playback starts.
+    // (Waiting for `loadeddata` can take many seconds in Safari on a busy machine.)
+    v.addEventListener('loadedmetadata', () => resolve(v), { once: true });
     v.addEventListener('error', () => reject(new Error('This video format is not supported by your browser.')), { once: true });
+    v.src = url;
+    v.load();
   });
 }

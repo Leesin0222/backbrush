@@ -367,7 +367,24 @@ export const KO: Record<string, string> = {
   'Camera unavailable or permission denied': '카메라를 쓸 수 없거나 권한이 거부되었습니다',
   'Could not load the sample image': '샘플 이미지를 불러오지 못했습니다',
 
+  'This browser can’t encode this video format. Try GIF, or another browser.': '이 브라우저는 이 영상 포맷으로 인코딩할 수 없습니다. GIF나 다른 브라우저를 써 보세요.',
+  'not supported here': '이 브라우저에서 지원 안 됨',
+
+  // app & sharing
+  'Backbrush was updated. Reload to use the new version.': 'Backbrush가 업데이트되었습니다. 새로고침하면 새 버전이 적용됩니다.',
+  'Could not open the shared file': '공유받은 파일을 열지 못했습니다',
+  'Sharing isn’t available here, so the file was downloaded': '여기서는 공유를 쓸 수 없어서 파일로 내려받았습니다',
+  'Ready to share': '공유할 준비가 됐습니다',
+  Share: '공유',
+  'Share…': '공유…',
+  'Send to another app': '다른 앱으로 보내기',
+  'Install app': '앱 설치',
+  'Install Backbrush as an app (works offline)': 'Backbrush를 앱으로 설치합니다 (오프라인에서도 동작)',
+
   // gallery
+  'Every preset on your image · click to apply · Esc to close': '내 이미지에 모든 프리셋을 적용해 봅니다 · 눌러서 적용 · Esc로 닫기',
+  'Browse presets': '프리셋 둘러보기',
+  'Browse presets (P)': '프리셋 둘러보기 (P)',
   Algorithms: '알고리즘',
   'True-scale crop of the current view with your palette, adjustments and effects · Esc to close':
     '현재 화면을 실제 크기로 잘라 지금의 팔레트·보정·이펙트로 보여줍니다 · Esc로 닫기',

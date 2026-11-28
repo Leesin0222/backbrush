@@ -92,6 +92,9 @@ export function bindInput(app: App): void {
       case 'g':
         app.openGallery();
         break;
+      case 'p':
+        app.presetGallery.toggle();
+        break;
       case 'm':
         app.mask.setPainting(!app.mask.painting);
         break;

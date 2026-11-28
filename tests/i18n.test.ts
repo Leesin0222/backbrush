@@ -6,7 +6,7 @@ import { EASES } from '../src/engine/keyframes';
 import { KO } from '../src/app/i18n-ko';
 
 /** Strings that are deliberately not translated (format names, proper nouns, symbol charsets). */
-const KEEP = new Set(['PNG', 'JPG', 'WebP', 'MP4 (H.264)', 'WebM (VP9)', 'GPU', 'EN', 'ASCII  .:-=+*#%@', 'Blocks ░▒▓█', 'Binary 0 1', 'Dense MW#@']);
+const KEEP = new Set(['Backbrush', 'PNG', 'JPG', 'WebP', 'MP4 (H.264)', 'WebM (VP9)', 'GPU', 'EN', 'ASCII  .:-=+*#%@', 'Blocks ░▒▓█', 'Binary 0 1', 'Dense MW#@']);
 
 function uiStrings(): Set<string> {
   const out = new Set<string>();

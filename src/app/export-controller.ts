@@ -1,6 +1,6 @@
 import type { Frame } from '../engine/effects';
 import type { App } from './app';
-import { progressDialog } from './dialog';
+import { progressDialog, shareDialog } from './dialog';
 import { baseName, download, pickFiles, toast } from './dom';
 import {
   copyToClipboard,
@@ -67,21 +67,25 @@ export class ExportController {
     }
   }
 
-  async exportCurrent(): Promise<void> {
+  /** Renders and encodes the current export settings. Null when cancelled or failed (already reported). */
+  private async produce(): Promise<{ blob: Blob; name: string; message: string } | null> {
     const app = this.app;
-    if (app.exporting) return;
+    if (app.exporting) return null;
     const o = { ...app.ui.exportOpts, scale: this.frameScale(app.ui.exportOpts.format) };
     const fmt = FORMATS.find((f) => f.value === o.format)!;
     const name = baseName(app.source.name);
     if (!fmt.animated) {
       try {
         const blob = await encodeStill(await this.renderAt(app.ui.time), o);
-        download(blob, `${name}-dithered.${o.format}`);
-        toast(t('Exported {fmt} · {size} KB', { fmt: o.format.toUpperCase(), size: (blob.size / 1024).toFixed(0) }));
+        return {
+          blob,
+          name: `${name}-dithered.${o.format}`,
+          message: t('Exported {fmt} · {size} KB', { fmt: o.format.toUpperCase(), size: (blob.size / 1024).toFixed(0) }),
+        };
       } catch (e) {
         toast(e instanceof Error ? e.message : t('Export failed'), 'error');
+        return null;
       }
-      return;
     }
 
     const fps = Math.max(1, app.s.animation.fps);
@@ -124,21 +128,66 @@ export class ExportController {
       const blob = video
         ? await encodeVideo(o.format as VideoFormat, stream, o.scale, dialog.progress, ctrl.signal, audio, start)
         : await encodeGif(stream, o.scale, dialog.progress, ctrl.signal);
-      download(blob, `${name}-dithered.${o.format}`);
-      toast(
-        t('Exported {n} frames{audio} · {size} MB', {
+      return {
+        blob,
+        name: `${name}-dithered.${o.format}`,
+        message: t('Exported {n} frames{audio} · {size} MB', {
           n: count,
           audio: audio ? t(' + audio') : '',
           size: (blob.size / 1024 / 1024).toFixed(2),
         }),
-      );
+      };
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') toast(e instanceof Error ? e.message : t('Export failed'), 'error');
+      if ((e as Error).name !== 'AbortError') {
+        console.error('Export failed', e);
+        toast(e instanceof Error ? e.message : t('Export failed'), 'error');
+      }
+      return null;
     } finally {
       dialog.close();
       app.exporting = false;
       await app.seek(resumeTime);
       if (wasPlaying) app.togglePlay(true);
+    }
+  }
+
+  async exportCurrent(): Promise<void> {
+    const r = await this.produce();
+    if (!r) return;
+    download(r.blob, r.name);
+    toast(r.message);
+  }
+
+  /** True when the browser can hand files to the OS share sheet (mostly phones). */
+  canShareFiles(): boolean {
+    try {
+      return typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([''], 'x.png', { type: 'image/png' })] });
+    } catch {
+      return false;
+    }
+  }
+
+  /** Exports, then opens the system share sheet (Instagram, Messages, AirDrop…). */
+  async share(): Promise<void> {
+    const r = await this.produce();
+    if (!r) return;
+    const file = new File([r.blob], r.name, { type: r.blob.type });
+    if (!navigator.canShare?.({ files: [file] })) {
+      download(r.blob, r.name);
+      toast(t('Sharing isn’t available here, so the file was downloaded'));
+      return;
+    }
+    try {
+      await navigator.share({ files: [file], title: 'Backbrush' });
+    } catch (e) {
+      const err = e as Error;
+      if (err.name === 'AbortError') return;
+      // long renders can outlive the tap that started them; ask for a fresh tap
+      if (err.name === 'NotAllowedError') shareDialog(file);
+      else {
+        download(r.blob, r.name);
+        toast(r.message);
+      }
     }
   }
 

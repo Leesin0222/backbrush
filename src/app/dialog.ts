@@ -131,3 +131,45 @@ export function showCopyDialog(title: string, value: string, message?: string): 
   document.body.append(el);
   input.select();
 }
+
+/** "Your file is ready" with a Share button, for when the original tap has expired. */
+export function shareDialog(file: File): void {
+  const el = h(
+    'div',
+    { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && el.remove() },
+    h(
+      'div',
+      { class: 'modal', role: 'dialog', 'aria-label': t('Ready to share') },
+      h('h3', {}, t('Ready to share')),
+      h('p', { class: 'hint' }, file.name),
+      h(
+        'div',
+        { class: 'btn-row' },
+        h('button', {
+          class: 'btn ghost',
+          onclick: () => {
+            const url = URL.createObjectURL(file);
+            const a = h('a', { href: url, download: file.name });
+            document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10_000);
+            el.remove();
+          },
+        }, t('Download')),
+        h('button', {
+          class: 'btn accent',
+          onclick: async () => {
+            el.remove();
+            try {
+              await navigator.share({ files: [file], title: 'Backbrush' });
+            } catch {
+              /* dismissed */
+            }
+          },
+        }, t('Share')),
+      ),
+    ),
+  );
+  document.body.append(el);
+}
