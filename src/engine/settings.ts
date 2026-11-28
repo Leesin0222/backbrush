@@ -1,6 +1,7 @@
 import { DEFAULT_ADJUST, type Adjust } from './adjust';
 import type { DitherSettings, Motion } from './dither';
 import type { EffectInstance } from './effects';
+import { hasMotion, type Keyframe, type Tracks } from './keyframes';
 import type { DistanceMode } from './palette';
 
 export interface AnimationSettings {
@@ -34,6 +35,12 @@ export interface Settings {
   palette: PaletteSettings;
   effects: EffectInstance[];
   animation: AnimationSettings;
+  /** Keyframed parameter tracks (see keyframes.ts). */
+  keyframes: Tracks;
+  /** Keep the source's transparency (1-bit alpha) instead of compositing over white. */
+  transparency: boolean;
+  /** Apply effects after upscaling back to source resolution, so scanlines/CRT stay fine. */
+  effectsHiRes: boolean;
 }
 
 export const DEFAULT_ANIMATION: AnimationSettings = {
@@ -58,6 +65,9 @@ export function defaultSettings(): Settings {
     palette: { name: 'Paper & Ink', colors: ['#1b1a1f', '#f1ece0'], distance: 'oklab' },
     effects: [],
     animation: { ...DEFAULT_ANIMATION },
+    keyframes: {},
+    transparency: false,
+    effectsHiRes: false,
   };
 }
 
@@ -98,9 +108,26 @@ export function normalizeSettings(raw: unknown): Settings {
         params: isObj(e.params) ? (structuredClone(e.params) as EffectInstance['params']) : {},
       }))
     : [];
+  s.keyframes = normalizeTracks(raw.keyframes);
   s.version = 1;
   s.pixelSize = Math.max(1, Math.min(32, Math.round(s.pixelSize)));
   return s;
+}
+
+const EASE_SET = new Set(['linear', 'smooth', 'step']);
+
+function normalizeTracks(raw: unknown): Tracks {
+  if (!isObj(raw)) return {};
+  const out: Tracks = {};
+  for (const [path, keys] of Object.entries(raw)) {
+    if (!Array.isArray(keys) || !/^(adjust|dither|effects)\./.test(path)) continue;
+    const valid = keys
+      .filter((k): k is Keyframe => isObj(k) && Number.isFinite(k.t) && Number.isFinite(k.v))
+      .map((k) => ({ t: Math.max(0, k.t), v: k.v, ease: EASE_SET.has(k.ease) ? k.ease : 'smooth' }) as Keyframe)
+      .sort((a, b) => a.t - b.t);
+    if (valid.length) out[path] = valid;
+  }
+  return out;
 }
 
 /** Converts animation settings into the per-frame motion inputs for the ditherer. */
@@ -120,6 +147,7 @@ export function motionAt(a: AnimationSettings, time: number): Motion {
 export function isAnimated(s: Settings): boolean {
   const a = s.animation;
   if (a.boil > 0 || a.scrollX || a.scrollY || a.rotate || a.pulse || a.zoomPulse) return true;
+  if (hasMotion(s.keyframes)) return true;
   return s.effects.some(
     (e) =>
       e.enabled &&

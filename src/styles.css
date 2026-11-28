@@ -916,3 +916,181 @@ input[type='range']:disabled {
   font-weight: 500;
   padding: 0 2px;
 }
+
+#hint {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: rgba(12, 12, 14, 0.7);
+  padding: 3px 7px;
+  border-radius: 4px;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+#hint.hidden {
+  opacity: 0;
+}
+
+.text-input,
+.num-input {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  padding: 7px 9px;
+  font: 12px var(--sans);
+  outline: none;
+}
+
+.text-input:focus,
+.num-input:focus {
+  border-color: var(--accent);
+}
+
+.num-input {
+  width: 72px;
+  padding: 1px 5px;
+  font: 11px var(--mono);
+  text-align: right;
+}
+
+.btn.danger-fill {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-weight: 650;
+}
+
+.row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kf {
+  all: unset;
+  cursor: pointer;
+  font-size: 10px;
+  width: 14px;
+  text-align: center;
+  color: var(--line-2);
+  opacity: 0;
+  transition: opacity 0.1s, color 0.1s;
+}
+
+.row.range:hover .kf,
+.kf:focus-visible,
+.kf.track,
+.kf.key {
+  opacity: 1;
+}
+
+.kf:hover {
+  color: var(--text);
+}
+
+.kf.track {
+  color: var(--warn);
+}
+
+.kf.key {
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.row.range.animated input[type='range']::-webkit-slider-thumb {
+  background: var(--warn);
+}
+
+.row.range.animated .label {
+  color: var(--warn);
+}
+
+/* ───────── keyframes ───────── */
+.scrub-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.scrub-wrap #scrub {
+  flex: 1;
+}
+
+#kf-markers {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -9px;
+  height: 10px;
+  pointer-events: none;
+}
+
+.kf-marker {
+  all: unset;
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 9px;
+  line-height: 10px;
+  color: var(--warn);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.kf-marker:hover {
+  color: var(--text);
+}
+
+.kf-track {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kf-track-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kf-name {
+  flex: 1;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.small-select {
+  padding: 2px 20px 2px 6px;
+  font-size: 11px;
+}
+
+.kf-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kf-chip {
+  all: unset;
+  cursor: pointer;
+  font: 10px var(--mono);
+  color: var(--warn);
+  border: 1px solid rgba(255, 181, 74, 0.35);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.kf-chip:hover {
+  background: rgba(255, 181, 74, 0.12);
+}

@@ -78,7 +78,7 @@ describe('kernels', () => {
 });
 
 describe('dither', () => {
-  const tonePreserving = ALGORITHMS.filter((a) => !['threshold', 'cmyk', 'atkinson'].includes(a.id) && a.category !== 'pattern');
+  const tonePreserving = ALGORITHMS.filter((a) => !['threshold', 'cmyk', 'atkinson', 'ascii'].includes(a.id) && a.category !== 'pattern');
   const patterns = ALGORITHMS.filter((a) => a.category === 'pattern');
 
   it.each(patterns.map((a) => a.id))('%s pattern gets monotonically lighter', (id) => {

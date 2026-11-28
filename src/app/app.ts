@@ -1,11 +1,16 @@
 import { ALGORITHMS } from '../engine/dither';
 import { isAnimated, type Settings } from '../engine/settings';
+import { evaluate, getPath, keyAt, pruneTracks, removeKeyAt, upsertKey } from '../engine/keyframes';
+import type { KeyframeHooks } from './controls';
+import { askConfirm, askText } from './dialog';
+import { buildProject, isProject, readProject } from './project';
 import type { Frame } from '../engine/effects';
 import { baseName, clear, download, h, pickFiles, toast } from './dom';
 import {
   copyToClipboard,
   encodeGif,
   encodeMp4,
+  decodeAudio,
   encodeStill,
   FORMATS,
   zipFiles,
@@ -48,7 +53,7 @@ export class App {
     playing: false,
     time: 0,
     presetId: '',
-    exportOpts: { format: 'png', scale: 0, quality: 0.92, svgTransparent: false, svgDarkestOnly: false },
+    exportOpts: { format: 'png', scale: 0, quality: 0.92, svgTransparent: false, svgDarkestOnly: false, audio: true },
   };
   private userPresets: Preset[] = loadUserPresets();
   private sidebar = document.getElementById('sidebar')!;
@@ -64,6 +69,8 @@ export class App {
   private lastFrameIndex = -1;
   private lastVideoTime = -1;
   private exporting = false;
+  /** Live updaters for keyframed sliders, rebuilt with the sidebar. */
+  private kfBindings = new Map<string, (v: number, atKey: boolean) => void>();
 
   constructor() {
     this.viewer = new Viewer(document.getElementById('stage')!);
@@ -71,10 +78,11 @@ export class App {
       const el = document.getElementById('zoom-label');
       if (el) el.textContent = `${Math.round(z * 100)}%`;
     };
-    this.source.loadDemo();
-    this.syncSource();
     this.store.subscribe((kind) => {
-      if (kind === 'structure') this.renderSidebar();
+      if (kind === 'structure') {
+        this.renderSidebar();
+        this.updateMarkers();
+      }
       this.updateToolbar();
       this.requestRender();
     });
@@ -84,6 +92,7 @@ export class App {
     this.renderSidebar();
     this.bindGlobal();
     this.bindDraftMode();
+    void this.loadDemo();
     requestAnimationFrame((t) => this.tick(t));
   }
 
@@ -114,6 +123,7 @@ export class App {
       else this.ui.open.delete(id);
     });
     clear(this.sidebar);
+    this.kfBindings.clear();
     this.sidebar.append(...buildSidebar(this));
     this.sidebar.scrollTop = scroll;
   }
@@ -121,20 +131,23 @@ export class App {
   // ───────────────────────── sources ─────────────────────────
 
   private syncSource(): void {
+    document.getElementById('hint')?.classList.toggle('hidden', this.source.name !== 'backbrush-sample');
     this.viewer.setImageSize(this.source.width, this.source.height);
     this.viewer.setOriginal(this.source.el as CanvasImageSource);
     this.ui.time = 0;
     this.lastFrameIndex = -1;
     this.viewer.fit();
+    this.updateMarkers();
     this.requestRender();
   }
 
   async openFile(): Promise<void> {
-    const [file] = await pickFiles('image/*,video/*');
+    const [file] = await pickFiles('image/*,video/*,.backbrush');
     if (file) await this.loadFile(file);
   }
 
   async loadFile(file: File): Promise<void> {
+    if (/\.backbrush$/i.test(file.name) || (await looksLikeProject(file))) return this.openProject(file);
     try {
       await this.source.loadFile(file);
       this.syncSource();
@@ -162,8 +175,13 @@ export class App {
     }
   }
 
-  loadDemo(): void {
-    this.source.loadDemo();
+  async loadDemo(): Promise<void> {
+    try {
+      await this.source.loadDemo();
+    } catch {
+      toast('Could not load the sample image', 'error');
+      return;
+    }
     this.ui.playing = false;
     this.syncSource();
     this.renderSidebar();
@@ -231,6 +249,98 @@ export class App {
     }
   }
 
+  // ───────────────────────── keyframes ─────────────────────────
+
+  private get kfEps(): number {
+    return 0.5 / Math.max(1, this.s.animation.fps);
+  }
+
+  /** Playhead time that keys are written at (snapped to frames for stills). */
+  keyTime(): number {
+    return this.frameTime().time;
+  }
+
+  keyframeHooks(path: string): KeyframeHooks {
+    const track = this.s.keyframes[path];
+    return {
+      state: !track?.length ? 'none' : keyAt(track, this.keyTime(), this.kfEps) ? 'key' : 'track',
+      toggle: () => this.toggleKey(path),
+      bind: (fn) => this.kfBindings.set(path, fn),
+    };
+  }
+
+  /** What a control should show: the animated value when the parameter is keyframed. */
+  displayValue(path: string, fallback: number): number {
+    const track = this.s.keyframes[path];
+    return track?.length ? evaluate(track, this.keyTime()) : fallback;
+  }
+
+  toggleKey(path: string): void {
+    const t = this.keyTime();
+    const eps = this.kfEps;
+    this.store.update((s) => {
+      const track = s.keyframes[path];
+      if (track && keyAt(track, t, eps)) {
+        const rest = removeKeyAt(track, t, eps);
+        if (rest.length) s.keyframes[path] = rest;
+        else delete s.keyframes[path];
+      } else {
+        const v = track?.length ? evaluate(track, t) : (getPath(s, path) ?? 0);
+        s.keyframes[path] = upsertKey(track, t, v, eps);
+      }
+    }, 'structure');
+  }
+
+  /** Slider input for a keyframeable parameter: writes a key when it is animated. */
+  setParam(path: string, v: number, setStatic: (s: Settings) => void): void {
+    const animated = !!this.s.keyframes[path]?.length;
+    this.store.update((s) => {
+      const track = s.keyframes[path];
+      if (track?.length) s.keyframes[path] = upsertKey(track, this.keyTime(), v, this.kfEps);
+      else setStatic(s);
+    });
+    if (animated) {
+      this.updateMarkers();
+      // the key list in the sidebar is now stale; rebuild once the drag ends
+      this.kfStale = true;
+      if (!this.interacting) this.flushKeyframeUi();
+    }
+  }
+
+  private kfStale = false;
+  private flushKeyframeUi(): void {
+    if (!this.kfStale) return;
+    this.kfStale = false;
+    this.renderSidebar();
+  }
+
+  /** Removes structure (e.g. an effect) and any tracks that pointed at it. */
+  pruneKeyframes(s: Settings): void {
+    s.keyframes = pruneTracks(s);
+  }
+
+  private refreshAnimatedControls(): void {
+    if (!this.kfBindings.size) return;
+    const t = this.keyTime();
+    for (const [path, fn] of this.kfBindings) {
+      const track = this.s.keyframes[path];
+      if (track?.length) fn(evaluate(track, t), !!keyAt(track, t, this.kfEps));
+    }
+  }
+
+  /** Factor from processing resolution back to source resolution (for hi-res effects). */
+  private effectScale(grabWidth: number): number {
+    const k = Math.round(this.source.width / grabWidth) || 1;
+    return Math.max(1, Math.min(k, 8, Math.floor(4096 / Math.max(1, grabWidth))));
+  }
+
+  /** How much larger than the processing size rendered frames come out. */
+  private outputFactor(): number {
+    if (!this.s.effectsHiRes || !this.s.effects.some((e) => e.enabled)) return 1;
+    const proc = this.source.processSize(this.s.pixelSize, this.ui.maxSize);
+    return this.effectScale(proc.width);
+  }
+
   /** Time snapped to the animation frame grid, so preview matches export exactly. */
   private frameTime(t = this.ui.time): { time: number; frame: number } {
     const fps = Math.max(1, this.s.animation.fps);
@@ -263,6 +373,7 @@ export class App {
     const end = () => {
       if (!this.interacting) return;
       this.interacting = false;
+      this.flushKeyframeUi();
       this.requestRender(); // settle on a full-resolution frame
     };
     window.addEventListener('pointerup', end);
@@ -277,7 +388,13 @@ export class App {
     const resScale = full.width / grab.width;
     this.previewBusy = true;
     try {
-      const res = await this.renderer.preview({ ...grab, settings: this.s, ...this.frameTime(), resScale });
+      const res = await this.renderer.preview({
+        ...grab,
+        settings: this.s,
+        ...this.frameTime(),
+        resScale,
+        effectScale: factor > 1 ? 1 : this.effectScale(grab.width),
+      });
       if (res) {
         const draft = factor > 1;
         if (!draft) this.lastFullMs = res.ms;
@@ -300,6 +417,13 @@ export class App {
     return s === 0 ? this.s.pixelSize : s;
   }
 
+  /** Export scale applied to rendered frames (which may already be upscaled for hi-res effects). */
+  private frameScale(format: string): number {
+    const k = this.outputFactor();
+    const s = this.exportScale() / k;
+    return format === 'svg' ? s : Math.max(1, Math.round(s));
+  }
+
   exportFrameCount(): number {
     const fps = Math.max(1, this.s.animation.fps);
     if (this.source.kind === 'video') return Math.max(1, Math.floor(this.source.duration * fps));
@@ -309,12 +433,12 @@ export class App {
   private async renderAt(t: number): Promise<Frame> {
     const grab = this.source.grab(this.s.pixelSize, this.ui.maxSize);
     if (!grab) throw new Error('No source loaded');
-    return this.renderer.render({ ...grab, settings: this.s, ...this.frameTime(t) });
+    return this.renderer.render({ ...grab, settings: this.s, ...this.frameTime(t), effectScale: this.effectScale(grab.width) });
   }
 
   async copyImage(): Promise<void> {
     try {
-      await copyToClipboard(await this.renderAt(this.ui.time), this.exportScale());
+      await copyToClipboard(await this.renderAt(this.ui.time), this.frameScale('png'));
       toast('Copied PNG to clipboard');
     } catch {
       toast('Clipboard is not available here', 'error');
@@ -323,7 +447,7 @@ export class App {
 
   async exportCurrent(): Promise<void> {
     if (this.exporting) return;
-    const o = { ...this.ui.exportOpts, scale: this.exportScale() };
+    const o = { ...this.ui.exportOpts, scale: this.frameScale(this.ui.exportOpts.format) };
     const fmt = FORMATS.find((f) => f.value === o.format)!;
     const name = baseName(this.source.name);
     if (!fmt.animated) {
@@ -358,12 +482,17 @@ export class App {
       },
     };
     try {
+      let audio: AudioBuffer | null = null;
+      if (o.format === 'mp4' && this.source.kind === 'video' && this.source.file && this.ui.exportOpts.audio) {
+        dialog.label('Decoding audio…');
+        audio = await decodeAudio(this.source.file);
+      }
       const blob =
         o.format === 'gif'
           ? await encodeGif(src, o.scale, dialog.progress, ctrl.signal)
-          : await encodeMp4(src, o.scale, dialog.progress, ctrl.signal);
+          : await encodeMp4(src, o.scale, dialog.progress, ctrl.signal, audio);
       download(blob, `${name}-dithered.${o.format}`);
-      toast(`Exported ${count} frames · ${(blob.size / 1024 / 1024).toFixed(2)} MB`);
+      toast(`Exported ${count} frames${audio ? ' + audio' : ''} · ${(blob.size / 1024 / 1024).toFixed(2)} MB`);
     } catch (e) {
       if ((e as Error).name !== 'AbortError') toast(e instanceof Error ? e.message : 'Export failed', 'error');
     } finally {
@@ -380,6 +509,7 @@ export class App {
     const fmt = this.ui.exportOpts.format;
     const still = FORMATS.find((f) => f.value === fmt)?.animated ? 'png' : fmt;
     const o = { ...this.ui.exportOpts, format: still, scale: this.exportScale() } as ExportOptions;
+    const hiRes = this.s.effectsHiRes && this.s.effects.some((e) => e.enabled);
     const ctrl = new AbortController();
     const dialog = progressDialog(`Batch: ${files.length} images → ${still.toUpperCase()}`, () => ctrl.abort());
     this.exporting = true;
@@ -388,8 +518,10 @@ export class App {
       for (let i = 0; i < files.length; i++) {
         if (ctrl.signal.aborted) throw new DOMException('cancelled', 'AbortError');
         const grab = await grabFile(files[i], this.s.pixelSize, this.ui.maxSize);
-        const frame = await this.renderer.render({ ...grab, settings: this.s, time: 0, frame: 0 });
-        const blob = await encodeStill(frame, o);
+        const k = hiRes ? Math.max(1, Math.min(8, this.s.pixelSize, Math.floor(4096 / grab.width))) : 1;
+        const frame = await this.renderer.render({ ...grab, settings: this.s, time: 0, frame: 0, effectScale: k });
+        const fs = o.scale / k;
+        const blob = await encodeStill(frame, { ...o, scale: still === 'svg' ? fs : Math.max(1, Math.round(fs)) });
         out.push({ name: `${baseName(files[i].name)}.${still}`, data: new Uint8Array(await blob.arrayBuffer()) });
         dialog.progress(i + 1, files.length);
       }
@@ -418,8 +550,8 @@ export class App {
     toast(`Preset: ${p.name}`);
   }
 
-  savePreset(): void {
-    const name = prompt('Preset name', 'My preset');
+  async savePreset(): Promise<void> {
+    const name = await askText('Save preset', 'My preset', 'Saved in this browser. Use Share to export it as a file.');
     if (!name) return;
     const p: Preset = { id: 'user:' + Date.now().toString(36), name, builtin: false, settings: structuredClone(this.s) };
     this.userPresets.push(p);
@@ -429,9 +561,9 @@ export class App {
     toast(`Saved preset “${name}”`);
   }
 
-  deletePreset(): void {
+  async deletePreset(): Promise<void> {
     const p = this.userPresets.find((x) => x.id === this.ui.presetId);
-    if (!p || !confirm(`Delete preset “${p.name}”?`)) return;
+    if (!p || !(await askConfirm(`Delete preset “${p.name}”?`, 'This cannot be undone.'))) return;
     this.userPresets = this.userPresets.filter((x) => x !== p);
     saveUserPresets(this.userPresets);
     this.ui.presetId = '';
@@ -457,6 +589,44 @@ export class App {
     const p = this.allPresets().find((x) => x.id === this.ui.presetId);
     const name = p?.name ?? 'backbrush-preset';
     download(presetFile(name, this.s), `${baseName(name).replace(/\s+/g, '-').toLowerCase()}.json`);
+  }
+
+  // ───────────────────────── projects ─────────────────────────
+
+  async saveProject(): Promise<void> {
+    if (this.source.kind === 'camera') {
+      toast('Camera input can’t be saved in a project — settings only', 'info');
+    }
+    try {
+      const name = baseName(this.source.name);
+      const { blob, embedded } = await buildProject(name, this.s, { maxSize: this.ui.maxSize }, { name: this.source.name, file: this.source.file });
+      download(blob, `${name}.backbrush`);
+      toast(embedded ? `Saved project · ${(blob.size / 1024 / 1024).toFixed(1)} MB` : 'Saved project (settings only)');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not save the project', 'error');
+    }
+  }
+
+  async openProject(file: File): Promise<void> {
+    try {
+      const raw = JSON.parse(await file.text());
+      if (!isProject(raw)) throw new Error('Not a Backbrush project');
+      const { settings, maxSize, file: media } = await readProject(raw);
+      if (maxSize) this.ui.maxSize = maxSize;
+      if (media) {
+        await this.source.loadFile(media);
+        this.syncSource();
+        if (this.source.kind === 'video') {
+          this.ui.playing = true;
+          void this.source.video!.play();
+        }
+      }
+      this.ui.presetId = '';
+      this.store.replace(settings);
+      toast(`Opened ${raw.name || file.name}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not open that project', 'error');
+    }
   }
 
   // ───────────────────────── chrome ─────────────────────────
@@ -504,15 +674,21 @@ export class App {
     const bar = document.getElementById('timeline')!;
     bar.append(
       h('button', { id: 'play', class: 'btn icon', title: 'Play / pause (Space)', onclick: () => this.togglePlay() }, '▶'),
-      h('input', {
-        id: 'scrub',
-        type: 'range',
-        min: 0,
-        max: 1,
-        step: 0.001,
-        value: '0',
-        oninput: (e: Event) => void this.seek(+(e.target as HTMLInputElement).value * (this.duration || 0)),
-      }),
+      h(
+        'div',
+        { class: 'scrub-wrap' },
+        h('input', {
+          id: 'scrub',
+          type: 'range',
+          min: 0,
+          max: 1,
+          step: 0.001,
+          value: '0',
+          'aria-label': 'Timeline',
+          oninput: (e: Event) => void this.seek(+(e.target as HTMLInputElement).value * (this.duration || 0)),
+        }),
+        h('div', { id: 'kf-markers' }),
+      ),
       h('span', { id: 'time', class: 'mono' }, '0.00s'),
       h('span', { class: 'sep' }),
       h('button', { class: 'btn icon', title: 'Zoom out (-)', onclick: () => this.viewer.setZoom(this.viewer.zoom / 1.25) }, '−'),
@@ -530,6 +706,30 @@ export class App {
       scrub.value = String(dur ? this.ui.time / dur : 0);
     }
     if (time) time.textContent = this.source.kind === 'camera' ? 'LIVE' : `${this.ui.time.toFixed(2)}s / ${dur.toFixed(2)}s`;
+    this.refreshAnimatedControls();
+  }
+
+  /** Diamonds on the timeline for every keyframe time; click to jump there. */
+  updateMarkers(): void {
+    const host = document.getElementById('kf-markers');
+    if (!host) return;
+    clear(host);
+    const dur = this.duration;
+    if (!dur) return;
+    const times = new Map<number, number>();
+    for (const keys of Object.values(this.s.keyframes))
+      for (const k of keys) if (k.t <= dur + 1e-6) times.set(Math.round(k.t * 1000), (times.get(Math.round(k.t * 1000)) ?? 0) + 1);
+    for (const [ms, n] of times) {
+      const t = ms / 1000;
+      host.append(
+        h('button', {
+          class: 'kf-marker',
+          style: `left:${(t / dur) * 100}%`,
+          title: `${t.toFixed(2)}s · ${n} key${n > 1 ? 's' : ''}`,
+          onclick: () => void this.seek(t),
+        }, '◆'),
+      );
+    }
   }
 
   private updateToolbar(): void {
@@ -576,7 +776,8 @@ export class App {
       const file = e.dataTransfer?.files[0];
       if (!file) return;
       e.preventDefault();
-      if (file.name.endsWith('.json')) {
+      if (/\.backbrush$/i.test(file.name)) void this.openProject(file);
+      else if (file.name.endsWith('.json')) {
         void file.text().then((t) => {
           try {
             this.store.replace(parsePresetFile(t).settings);
@@ -606,6 +807,9 @@ export class App {
       } else if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void this.openFile();
+      } else if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void this.saveProject();
       } else if (mod && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         void this.exportCurrent();
@@ -635,7 +839,17 @@ export class App {
   }
 }
 
-function progressDialog(title: string, onCancel: () => void): { progress: (d: number, t: number) => void; close: () => void } {
+/** Projects are JSON; sniff the header so files that lost their extension still open. */
+async function looksLikeProject(file: Blob): Promise<boolean> {
+  if (file.type.startsWith('image/') || file.type.startsWith('video/')) return false;
+  const head = await file.slice(0, 64).text();
+  return /^\s*\{\s*"app"\s*:\s*"backbrush"/.test(head);
+}
+
+function progressDialog(
+  title: string,
+  onCancel: () => void,
+): { progress: (d: number, t: number) => void; label: (text: string) => void; close: () => void } {
   const bar = h('div', { class: 'bar-fill' });
   const label = h('div', { class: 'mono' }, 'Preparing…');
   const el = h(
@@ -656,6 +870,7 @@ function progressDialog(title: string, onCancel: () => void): { progress: (d: nu
       bar.style.width = `${(d / t) * 100}%`;
       label.textContent = `${d} / ${t}`;
     },
+    label: (text) => (label.textContent = text),
     close: () => el.remove(),
   };
 }

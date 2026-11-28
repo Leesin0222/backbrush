@@ -1,3 +1,5 @@
+import sampleUrl from '../assets/sample.jpg';
+
 export type SourceKind = 'image' | 'video' | 'camera';
 
 export interface Grab {
@@ -15,6 +17,8 @@ export class Source {
   /** Bumped whenever the content changes, for caching. */
   version = 0;
   el: HTMLCanvasElement | HTMLImageElement | ImageBitmap | HTMLVideoElement | null = null;
+  /** Original bytes of the source (for projects and audio). Null for the camera. */
+  file: Blob | null = null;
   private url: string | null = null;
   private stream: MediaStream | null = null;
   private scratch = document.createElement('canvas');
@@ -42,16 +46,21 @@ export class Source {
     this.url = null;
     this.stream = null;
     this.cache.clear();
+    this.file = null;
     this.version++;
   }
 
-  loadDemo(): void {
+  /** Built-in sample (rendered by scripts/render-sample.mjs). */
+  async loadDemo(): Promise<void> {
+    const blob = await (await fetch(sampleUrl)).blob();
+    const bmp = await createImageBitmap(blob);
     this.reset();
-    this.el = makeDemoImage();
+    this.el = bmp;
+    this.file = blob;
     this.kind = 'image';
-    this.name = 'backbrush-demo';
-    this.width = this.el.width;
-    this.height = this.el.height;
+    this.name = 'backbrush-sample';
+    this.width = bmp.width;
+    this.height = bmp.height;
   }
 
   async loadFile(file: File): Promise<void> {
@@ -69,6 +78,7 @@ export class Source {
       this.kind = 'image';
     }
     this.name = file.name;
+    this.file = file;
     this.width = this.el instanceof HTMLVideoElement ? this.el.videoWidth : this.el.width;
     this.height = this.el instanceof HTMLVideoElement ? this.el.videoHeight : this.el.height;
   }
@@ -183,120 +193,4 @@ function loadVideo(url: string): Promise<HTMLVideoElement> {
     v.addEventListener('loadeddata', () => resolve(v), { once: true });
     v.addEventListener('error', () => reject(new Error('This video format is not supported by your browser.')), { once: true });
   });
-}
-
-/** A procedural scene with gradients, highlights and fine detail — good for showing off dithers. */
-function makeDemoImage(): HTMLCanvasElement {
-  const W = 1200;
-  const H = 800;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d')!;
-
-  const sky = g.createLinearGradient(0, 0, 0, H * 0.7);
-  sky.addColorStop(0, '#0d1b3d');
-  sky.addColorStop(0.45, '#6a3f8f');
-  sky.addColorStop(0.75, '#f07a5a');
-  sky.addColorStop(1, '#ffd38a');
-  g.fillStyle = sky;
-  g.fillRect(0, 0, W, H);
-
-  // stars
-  let s = 12345;
-  const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  for (let i = 0; i < 220; i++) {
-    const y = rnd() * H * 0.45;
-    g.fillStyle = `rgba(255,255,255,${0.3 + rnd() * 0.7 * (1 - y / (H * 0.45))})`;
-    const r = rnd() * 1.8 + 0.4;
-    g.beginPath();
-    g.arc(rnd() * W, y, r, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // sun
-  const sun = g.createRadialGradient(W * 0.62, H * 0.52, 10, W * 0.62, H * 0.52, 260);
-  sun.addColorStop(0, 'rgba(255,250,220,1)');
-  sun.addColorStop(0.35, 'rgba(255,200,120,0.95)');
-  sun.addColorStop(0.36, 'rgba(255,160,100,0.5)');
-  sun.addColorStop(1, 'rgba(255,120,80,0)');
-  g.fillStyle = sun;
-  g.fillRect(0, 0, W, H);
-
-  // mountain layers
-  const layers = [
-    { y: 0.58, amp: 90, col: '#5b3a74', seed: 1.3 },
-    { y: 0.66, amp: 70, col: '#3a2550', seed: 2.7 },
-    { y: 0.75, amp: 50, col: '#1f1530', seed: 4.1 },
-  ];
-  for (const L of layers) {
-    g.fillStyle = L.col;
-    g.beginPath();
-    g.moveTo(0, H);
-    for (let x = 0; x <= W; x += 6) {
-      const y =
-        H * L.y -
-        L.amp * (0.55 * Math.sin(x * 0.006 + L.seed) + 0.3 * Math.sin(x * 0.017 + L.seed * 2) + 0.15 * Math.sin(x * 0.05 + L.seed * 3));
-      g.lineTo(x, y);
-    }
-    g.lineTo(W, H);
-    g.closePath();
-    g.fill();
-  }
-
-  // floor grid
-  g.save();
-  g.beginPath();
-  g.rect(0, H * 0.8, W, H * 0.2);
-  g.clip();
-  g.fillStyle = '#120a1c';
-  g.fillRect(0, H * 0.8, W, H * 0.2);
-  g.strokeStyle = 'rgba(255,120,200,0.8)';
-  g.lineWidth = 2;
-  for (let i = -20; i <= 20; i++) {
-    g.beginPath();
-    g.moveTo(W / 2 + i * 30, H * 0.8);
-    g.lineTo(W / 2 + i * 220, H);
-    g.stroke();
-  }
-  for (let k = 0; k < 9; k++) {
-    const y = H * 0.8 + Math.pow(k / 8, 2) * H * 0.2;
-    g.globalAlpha = 0.3 + 0.7 * (k / 8);
-    g.beginPath();
-    g.moveTo(0, y);
-    g.lineTo(W, y);
-    g.stroke();
-  }
-  g.restore();
-
-  // shaded sphere
-  const sx = W * 0.25;
-  const sy = H * 0.5;
-  const sr = 130;
-  const ball = g.createRadialGradient(sx - 45, sy - 55, 8, sx, sy, sr);
-  ball.addColorStop(0, '#ffffff');
-  ball.addColorStop(0.25, '#9fe3ff');
-  ball.addColorStop(0.7, '#2b6fb3');
-  ball.addColorStop(1, '#0a1a33');
-  g.fillStyle = ball;
-  g.beginPath();
-  g.arc(sx, sy, sr, 0, Math.PI * 2);
-  g.fill();
-
-  // gray ramp
-  const ramp = g.createLinearGradient(40, 0, W - 40, 0);
-  ramp.addColorStop(0, '#000');
-  ramp.addColorStop(1, '#fff');
-  g.fillStyle = ramp;
-  g.fillRect(40, H - 46, W - 80, 22);
-
-  g.fillStyle = '#ffffff';
-  g.font = '700 64px ui-monospace, Menlo, monospace';
-  g.textAlign = 'right';
-  g.fillText('BACKBRUSH', W - 48, 96);
-  g.font = '400 20px ui-monospace, Menlo, monospace';
-  g.globalAlpha = 0.75;
-  g.fillText('drop an image or video anywhere', W - 50, 128);
-  g.globalAlpha = 1;
-  return c;
 }

@@ -108,6 +108,22 @@ export class Viewer {
     });
   }
 
+  private checkerPattern: CanvasPattern | null = null;
+  private checker(): CanvasPattern {
+    if (!this.checkerPattern) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 16;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#2a2a30';
+      g.fillRect(0, 0, 16, 16);
+      g.fillStyle = '#1e1e23';
+      g.fillRect(0, 0, 8, 8);
+      g.fillRect(8, 8, 8, 8);
+      this.checkerPattern = this.ctx.createPattern(c, 'repeat')!;
+    }
+    return this.checkerPattern;
+  }
+
   private cssSize(): { width: number; height: number } {
     return { width: this.canvas.clientWidth, height: this.canvas.clientHeight };
   }
@@ -136,6 +152,9 @@ export class Viewer {
 
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.fillRect(x + 6, y + 8, w, h);
+    // checkerboard shows through wherever the output is transparent
+    ctx.fillStyle = this.checker();
+    ctx.fillRect(x, y, w, h);
     // below 1 device pixel per dithered pixel, nearest-neighbour aliases into moiré
     const devPerPx = (w / this.out.width) * dpr;
     ctx.imageSmoothingEnabled = devPerPx < 1;

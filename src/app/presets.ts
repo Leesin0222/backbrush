@@ -27,7 +27,11 @@ function make(name: string, edit: (s: Settings) => void): Preset {
 }
 
 export const BUILTIN_PRESETS: Preset[] = [
-  make('Classic Ink', () => {}),
+  // Retro looks use classic sRGB dithering (lighter, busier midtones);
+  // photographic looks keep gamma-correct mixing so tones match the source.
+  make('Classic Ink', (s) => {
+    s.dither.linear = false;
+  }),
   make('Newsprint', (s) => {
     s.pixelSize = 1;
     s.dither.algorithm = 'dots';
@@ -36,12 +40,14 @@ export const BUILTIN_PRESETS: Preset[] = [
     s.palette = { ...pal('ink'), distance: 'oklab' };
   }),
   make('Mac Desktop', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 2;
     s.dither.algorithm = 'atkinson';
     s.adjust.contrast = 0.1;
     s.palette = { ...pal('mono'), distance: 'rgb' };
   }),
   make('Handheld LCD', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 4;
     s.dither.algorithm = 'bayer4';
     s.palette = { ...pal('lcd'), distance: 'oklab' };
@@ -62,6 +68,7 @@ export const BUILTIN_PRESETS: Preset[] = [
     s.effects = [fx('grain', { amount: 0.08, animate: false })];
   }),
   make('Vapor Glitch', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 3;
     s.dither.algorithm = 'floyd-steinberg';
     s.dither.colorMode = 'rgb';
@@ -74,6 +81,7 @@ export const BUILTIN_PRESETS: Preset[] = [
     ];
   }),
   make('Amber Terminal', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 3;
     s.dither.algorithm = 'bayer8';
     s.palette = { ...pal('amber'), distance: 'oklab' };
@@ -98,6 +106,7 @@ export const BUILTIN_PRESETS: Preset[] = [
     s.palette = { ...pal('ink'), distance: 'oklab' };
   }),
   make('Boiling Sketch', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 2;
     s.dither.algorithm = 'blue';
     s.palette = { ...pal('ink'), distance: 'oklab' };
@@ -105,6 +114,7 @@ export const BUILTIN_PRESETS: Preset[] = [
     s.animation.jitter = 0.15;
   }),
   make('Phosphor Scroll', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 3;
     s.dither.algorithm = 'lines';
     s.dither.params.lines = { scale: 4, angle: 0 };
@@ -113,10 +123,39 @@ export const BUILTIN_PRESETS: Preset[] = [
     s.effects = [fx('bloom', { threshold: 0.4, radius: 8, intensity: 1.2, tint: '#8cff9a' }), fx('crt', {})];
   }),
   make('Hilbert Streaks', (s) => {
+    s.dither.linear = false;
     s.pixelSize = 2;
     s.dither.algorithm = 'riemersma';
     s.dither.colorMode = 'rgb';
     s.palette = { ...pal('ega'), distance: 'redmean' };
+  }),
+  make('Terminal Text', (s) => {
+    s.dither.linear = false;
+    s.pixelSize = 1;
+    s.dither.algorithm = 'ascii';
+    s.dither.params.ascii = { scale: 2, charset: 'ascii', color: 'mono', invert: false, diffuse: true };
+    s.adjust.contrast = 0.2;
+    s.palette = { ...pal('phosphor'), distance: 'oklab' };
+    s.effects = [fx('bloom', { threshold: 0.35, radius: 6, intensity: 1.1, tint: '#8cff9a' })];
+  }),
+  make('Breathing Halftone', (s) => {
+    s.pixelSize = 1;
+    s.dither.algorithm = 'dots';
+    s.dither.params.dots = { scale: 6, angle: 45 };
+    s.palette = { ...pal('riso'), distance: 'oklab' };
+    s.animation.duration = 3;
+    s.animation.fps = 15;
+    s.keyframes = {
+      'dither.params.dots.scale': [
+        { t: 0, v: 5, ease: 'smooth' },
+        { t: 1.5, v: 14, ease: 'smooth' },
+        { t: 3, v: 5, ease: 'smooth' },
+      ],
+      'dither.params.dots.angle': [
+        { t: 0, v: 45, ease: 'linear' },
+        { t: 3, v: 135, ease: 'linear' },
+      ],
+    };
   }),
 ];
 

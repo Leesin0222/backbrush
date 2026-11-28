@@ -9,9 +9,14 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "render:sample": "node scripts/render-sample.mjs .context/sample.png 1440 900 3 && ffmpeg -y -v error -i .context/sample.png -q:v 2 src/assets/sample.jpg",
+    "e2e": "playwright test",
+    "test:all": "npm run typecheck && npm test && npm run e2e"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

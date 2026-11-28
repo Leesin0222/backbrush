@@ -1,3 +1,4 @@
+import { asciiArt, CHARSETS } from './ascii';
 import { clamp, fromLinear, luma, toLinear } from './color';
 import { diffuse, KERNELS, riemersma, type DiffuseTarget } from './diffusion';
 import { bool, num, range, select, str, toggle, type ParamDef, type Params } from './params';
@@ -107,6 +108,18 @@ export const ALGORITHMS: AlgorithmDef[] = [
   { id: 'waves', name: 'Wave Lines', category: 'pattern', params: patternParams(7, 0) },
   { id: 'spiral', name: 'Spiral', category: 'pattern', params: patternParams(8, 0) },
   {
+    id: 'ascii',
+    name: 'ASCII / Glyphs',
+    category: 'special',
+    params: [
+      range('scale', 'Glyph size', 1, 4, 1, 1, '×'),
+      select('charset', 'Characters', Object.entries(CHARSETS).map(([k, v]) => [k, v.label]), 'ascii'),
+      select('color', 'Coloring', [['mono', 'Ink on paper'], ['color', 'Palette color']], 'mono'),
+      toggle('invert', 'Dark ink on light paper', false),
+      toggle('diffuse', 'Smooth tones', true),
+    ],
+  },
+  {
     id: 'cmyk',
     name: 'CMYK Halftone',
     category: 'special',
@@ -187,6 +200,15 @@ export function dither(src: Float32Array, w: number, h: number, q: Quantizer, s:
   if (m.seed && m.jitter < BOIL_JITTER && (def?.category === 'diffusion' || def?.category === 'pattern' || s.algorithm === 'cmyk'))
     m = { ...m, jitter: BOIL_JITTER };
   if (s.algorithm === 'cmyk') return cmykHalftone(src, w, h, p, m);
+  if (s.algorithm === 'ascii')
+    return asciiArt(src, w, h, q, {
+      scale: num(p, 'scale', 1) * m.scaleMul,
+      charset: str(p, 'charset', 'ascii'),
+      color: str(p, 'color', 'mono') === 'color' ? 'color' : 'mono',
+      invert: bool(p, 'invert', false),
+      linear: s.linear,
+      diffuse: bool(p, 'diffuse', true),
+    });
 
   const n = q.n;
   const bias = clamp(s.bias + m.biasOffset, -1, 1);

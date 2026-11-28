@@ -1,8 +1,11 @@
-import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { zipSync } from 'fflate';
 import type { Frame } from '../engine/effects';
+import { flatten, upscale } from '../engine/frame';
+import { GifWriter } from '../engine/gif';
 import { frameToSvg } from '../engine/svg';
+
+export { upscale };
 
 export type StillFormat = 'png' | 'jpg' | 'webp' | 'svg';
 export type AnimFormat = 'gif' | 'mp4';
@@ -23,26 +26,8 @@ export interface ExportOptions {
   quality: number;
   svgTransparent: boolean;
   svgDarkestOnly: boolean;
-}
-
-/** Nearest-neighbour integer upscale. */
-export function upscale(f: Frame, s: number, evenSize = false): Frame {
-  const scale = Math.max(1, Math.round(s));
-  let w = f.width * scale;
-  let h = f.height * scale;
-  if (evenSize) {
-    w -= w % 2;
-    h -= h % 2;
-  }
-  if (scale === 1 && w === f.width && h === f.height) return f;
-  const out = new Uint8ClampedArray(w * h * 4);
-  const src = new Uint32Array(f.data.buffer, f.data.byteOffset, f.width * f.height);
-  const dst = new Uint32Array(out.buffer);
-  for (let y = 0; y < h; y++) {
-    const sy = Math.min(f.height - 1, (y / scale) | 0);
-    for (let x = 0; x < w; x++) dst[y * w + x] = src[sy * f.width + Math.min(f.width - 1, (x / scale) | 0)];
-  }
-  return { width: w, height: h, data: out };
+  /** Keep the source video's audio in MP4 exports. */
+  audio?: boolean;
 }
 
 function frameCanvas(f: Frame): HTMLCanvasElement {
@@ -58,7 +43,8 @@ export async function encodeStill(f: Frame, o: ExportOptions): Promise<Blob> {
     const { svg } = frameToSvg(f, { scale: o.scale, transparentBackground: o.svgTransparent, darkestOnly: o.svgDarkestOnly });
     return new Blob([svg], { type: 'image/svg+xml' });
   }
-  const c = frameCanvas(upscale(f, o.scale));
+  // JPEG has no alpha: put transparent areas on white instead of black
+  const c = frameCanvas(upscale(o.format === 'jpg' ? flatten(f, [255, 255, 255]) : f, o.scale));
   const type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
   return new Promise((resolve, reject) =>
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('Encoding failed'))), type, o.quality),
@@ -68,29 +54,6 @@ export async function encodeStill(f: Frame, o: ExportOptions): Promise<Blob> {
 export async function copyToClipboard(f: Frame, scale: number): Promise<void> {
   const blob = await encodeStill(f, { format: 'png', scale, quality: 1, svgTransparent: false, svgDarkestOnly: false });
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-}
-
-/** Exact palette when the frame has ≤256 colours (always true without colour effects). */
-function indexFrame(f: Frame): { index: Uint8Array; palette: number[][] } {
-  const px = new Uint32Array(f.data.buffer, f.data.byteOffset, f.width * f.height);
-  const map = new Map<number, number>();
-  const palette: number[][] = [];
-  const index = new Uint8Array(px.length);
-  for (let i = 0; i < px.length; i++) {
-    const c = px[i] | 0xff000000;
-    let k = map.get(c);
-    if (k === undefined) {
-      if (palette.length >= 256) {
-        const pal = quantize(f.data, 256);
-        return { index: applyPalette(f.data, pal), palette: pal };
-      }
-      k = palette.length;
-      map.set(c, k);
-      palette.push([c & 255, (c >> 8) & 255, (c >> 16) & 255]);
-    }
-    index[i] = k;
-  }
-  return { index, palette };
 }
 
 export interface FrameSource {
@@ -103,17 +66,14 @@ export interface FrameSource {
 export type Progress = (done: number, total: number) => void;
 
 export async function encodeGif(src: FrameSource, scale: number, onProgress: Progress, signal: AbortSignal): Promise<Blob> {
-  const gif = GIFEncoder();
+  const gif = new GifWriter(true);
   const delay = 1000 / src.fps;
   for (let i = 0; i < src.count; i++) {
     if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-    const f = upscale(await src.get(i), scale);
-    const { index, palette } = indexFrame(f);
-    gif.writeFrame(index, f.width, f.height, { palette, delay, repeat: 0 });
+    gif.add(upscale(await src.get(i), scale), delay);
     onProgress(i + 1, src.count);
   }
-  gif.finish();
-  return new Blob([gif.bytes() as BlobPart], { type: 'image/gif' });
+  return new Blob([gif.finish() as BlobPart], { type: 'image/gif' });
 }
 
 export function mp4Supported(): boolean {
@@ -132,14 +92,85 @@ async function pickAvcCodec(width: number, height: number, bitrate: number, fram
   throw new Error(`H.264 encoding at ${width}×${height} isn't supported by this browser. Try a smaller scale.`);
 }
 
-export async function encodeMp4(src: FrameSource, scale: number, onProgress: Progress, signal: AbortSignal): Promise<Blob> {
+/** Decodes the audio track of a media file, resampled to 48 kHz. Null when there is none. */
+export async function decodeAudio(file: Blob): Promise<AudioBuffer | null> {
+  try {
+    const ctx = new OfflineAudioContext(2, 1, 48_000);
+    const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+interface AudioPlan {
+  config: AudioEncoderConfig;
+  mux: 'aac' | 'opus';
+}
+
+async function pickAudioCodec(sampleRate: number, numberOfChannels: number): Promise<AudioPlan | null> {
+  if (typeof AudioEncoder === 'undefined') return null;
+  const candidates: AudioPlan[] = [
+    { config: { codec: 'mp4a.40.2', sampleRate, numberOfChannels, bitrate: 160_000 }, mux: 'aac' },
+    { config: { codec: 'opus', sampleRate, numberOfChannels, bitrate: 160_000 }, mux: 'opus' },
+  ];
+  for (const c of candidates) {
+    try {
+      if ((await AudioEncoder.isConfigSupported(c.config)).supported) return c;
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+
+/** Encodes the first `seconds` of audio into the muxer; throws if the encoder fails. */
+async function muxAudio(muxer: Muxer<ArrayBufferTarget>, audio: AudioBuffer, plan: AudioPlan, seconds: number): Promise<void> {
+  const { sampleRate, numberOfChannels } = plan.config;
+  let failure: Error | null = null;
+  const enc = new AudioEncoder({
+    output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+    error: (e) => (failure = e instanceof Error ? e : new Error(String(e))),
+  });
+  enc.configure(plan.config);
+  const total = Math.min(audio.length, Math.round(seconds * sampleRate));
+  const block = 4800;
+  for (let start = 0; start < total; start += block) {
+    const n = Math.min(block, total - start);
+    const data = new Float32Array(n * numberOfChannels);
+    for (let c = 0; c < numberOfChannels; c++) data.set(audio.getChannelData(Math.min(c, audio.numberOfChannels - 1)).subarray(start, start + n), c * n);
+    const ad = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: n, numberOfChannels, timestamp: Math.round((start / sampleRate) * 1e6), data });
+    enc.encode(ad);
+    ad.close();
+    if (failure) break;
+  }
+  await enc.flush();
+  enc.close();
+  if (failure) throw failure;
+}
+
+export async function encodeMp4(
+  src: FrameSource,
+  scale: number,
+  onProgress: Progress,
+  signal: AbortSignal,
+  audio: AudioBuffer | null = null,
+): Promise<Blob> {
   if (!mp4Supported()) throw new Error('MP4 export needs WebCodecs (Chrome, Edge, Safari 17+, Firefox 130+).');
   const first = upscale(await src.get(0), scale, true);
   const { width, height } = first;
   // dithered content is all high-frequency detail; give the encoder plenty of bits
   const bitrate = Math.min(60_000_000, Math.max(2_000_000, width * height * src.fps * 0.5));
   const codec = await pickAvcCodec(width, height, bitrate, src.fps);
-  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width, height, frameRate: src.fps }, fastStart: 'in-memory' });
+  const plan = audio ? await pickAudioCodec(48_000, Math.min(2, audio.numberOfChannels)) : null;
+  const muxer = new Muxer({
+    target: new ArrayBufferTarget(),
+    video: { codec: 'avc', width, height, frameRate: src.fps },
+    audio: plan ? { codec: plan.mux, sampleRate: 48_000, numberOfChannels: plan.config.numberOfChannels } : undefined,
+    fastStart: 'in-memory',
+    firstTimestampBehavior: 'offset',
+  });
+  if (audio && plan) await muxAudio(muxer, audio, plan, src.count / src.fps);
   let failure: Error | null = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
