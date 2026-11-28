@@ -1,0 +1,218 @@
+import type { Frame } from '../engine/effects';
+
+/**
+ * Zoomable, pannable canvas that shows the dithered output scaled with
+ * nearest-neighbour, and optionally the original behind a split slider.
+ */
+export class Viewer {
+  readonly canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private out = document.createElement('canvas');
+  private outCtx = this.out.getContext('2d')!;
+  private original: CanvasImageSource | null = null;
+  /** Logical image size (source pixels). */
+  private iw = 0;
+  private ih = 0;
+  zoom = 1;
+  private ox = 0;
+  private oy = 0;
+  private fitted = true;
+  compare = false;
+  split = 0.5;
+  onZoom: (z: number) => void = () => {};
+  private raf = 0;
+
+  constructor(host: HTMLElement) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'viewer-canvas';
+    host.append(this.canvas);
+    this.ctx = this.canvas.getContext('2d')!;
+    new ResizeObserver(() => this.resize()).observe(host);
+    this.bindInput();
+  }
+
+  hasOutput(): boolean {
+    return this.out.width > 0 && this.iw > 0;
+  }
+
+  setImageSize(w: number, h: number): void {
+    const changed = w !== this.iw || h !== this.ih;
+    this.iw = w;
+    this.ih = h;
+    if (changed && this.fitted) this.fit();
+  }
+
+  setOriginal(src: CanvasImageSource | null): void {
+    this.original = src;
+  }
+
+  /** `draft` frames are lower resolution; they must not re-trigger fit/zoom snapping. */
+  setOutput(f: Frame, draft = false): void {
+    if (this.out.width !== f.width || this.out.height !== f.height) {
+      this.out.width = f.width;
+      this.out.height = f.height;
+      if (this.fitted && !draft) this.fit();
+    }
+    this.outCtx.putImageData(new ImageData(new Uint8ClampedArray(f.data), f.width, f.height), 0, 0);
+    this.requestDraw();
+  }
+
+  /** Normalised image coordinate under the centre of the viewport. */
+  viewCenter(): { u: number; v: number } {
+    const { width: cw, height: ch } = this.cssSize();
+    if (!this.iw || !this.zoom) return { u: 0.5, v: 0.5 };
+    const u = (cw / 2 - this.ox) / (this.iw * this.zoom);
+    const v = (ch / 2 - this.oy) / (this.ih * this.zoom);
+    return { u: Math.min(1, Math.max(0, u)), v: Math.min(1, Math.max(0, v)) };
+  }
+
+  fit(): void {
+    const { width: cw, height: ch } = this.cssSize();
+    if (!this.iw || !cw) return;
+    let z = Math.min((cw - 48) / this.iw, (ch - 48) / this.ih);
+    // snap so each dithered pixel covers a whole number of device pixels (no moiré)
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = this.out.width ? this.iw / this.out.width : 1;
+    const devPerPx = z * ratio * dpr;
+    if (devPerPx >= 1) {
+      const snapped = Math.floor(devPerPx) / (ratio * dpr);
+      // don't shrink the preview too much just to get whole pixels
+      if (snapped >= z * 0.75) z = snapped;
+    }
+    this.zoom = Math.max(0.02, z);
+    this.ox = (cw - this.iw * this.zoom) / 2;
+    this.oy = (ch - this.ih * this.zoom) / 2;
+    this.fitted = true;
+    this.onZoom(this.zoom);
+    this.requestDraw();
+  }
+
+  setZoom(z: number, cx?: number, cy?: number): void {
+    const { width: cw, height: ch } = this.cssSize();
+    const px = cx ?? cw / 2;
+    const py = cy ?? ch / 2;
+    const nz = Math.min(64, Math.max(0.02, z));
+    this.ox = px - ((px - this.ox) * nz) / this.zoom;
+    this.oy = py - ((py - this.oy) * nz) / this.zoom;
+    this.zoom = nz;
+    this.fitted = false;
+    this.onZoom(this.zoom);
+    this.requestDraw();
+  }
+
+  requestDraw(): void {
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      this.draw();
+    });
+  }
+
+  private cssSize(): { width: number; height: number } {
+    return { width: this.canvas.clientWidth, height: this.canvas.clientHeight };
+  }
+
+  private resize(): void {
+    const dpr = window.devicePixelRatio || 1;
+    const { width, height } = this.cssSize();
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round(height * dpr);
+    if (this.fitted) this.fit();
+    else this.requestDraw();
+  }
+
+  private draw(): void {
+    const ctx = this.ctx;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (!this.hasOutput()) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = this.iw * this.zoom;
+    const h = this.ih * this.zoom;
+    // snap to device pixels so nearest-neighbour scaling stays crisp
+    const x = Math.round(this.ox * dpr) / dpr;
+    const y = Math.round(this.oy * dpr) / dpr;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(x + 6, y + 8, w, h);
+    // below 1 device pixel per dithered pixel, nearest-neighbour aliases into moiré
+    const devPerPx = (w / this.out.width) * dpr;
+    ctx.imageSmoothingEnabled = devPerPx < 1;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.out, x, y, w, h);
+
+    if (this.compare && this.original) {
+      const sx = x + w * this.split;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, sx - x, h);
+      ctx.clip();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(this.original, x, y, w, h);
+      ctx.restore();
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(Math.round(sx) - 1, y, 2, h);
+      ctx.beginPath();
+      ctx.arc(sx, y + h / 2, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#111';
+      ctx.font = '600 11px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⇆', sx, y + h / 2 + 1);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = 'rgba(0,0,0,.6)';
+      ctx.fillRect(x + 8, y + 8, 74, 20);
+      ctx.fillRect(x + w - 82, y + 8, 74, 20);
+      ctx.fillStyle = '#fff';
+      ctx.fillText('ORIGINAL', x + 45, y + 22);
+      ctx.fillText('DITHERED', x + w - 45, y + 22);
+    }
+  }
+
+  private bindInput(): void {
+    const c = this.canvas;
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const r = c.getBoundingClientRect();
+        const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+        this.setZoom(this.zoom * factor, e.clientX - r.left, e.clientY - r.top);
+      },
+      { passive: false },
+    );
+    let drag: { x: number; y: number; ox: number; oy: number; mode: 'pan' | 'split' } | null = null;
+    c.addEventListener('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId);
+      const splitting = this.compare && e.button === 0 && !e.altKey && !e.shiftKey;
+      drag = { x: e.clientX, y: e.clientY, ox: this.ox, oy: this.oy, mode: splitting ? 'split' : 'pan' };
+      if (splitting) this.moveSplit(e);
+      c.classList.add('dragging');
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      if (drag.mode === 'split') return this.moveSplit(e);
+      this.ox = drag.ox + e.clientX - drag.x;
+      this.oy = drag.oy + e.clientY - drag.y;
+      this.fitted = false;
+      this.requestDraw();
+    });
+    const end = () => {
+      drag = null;
+      c.classList.remove('dragging');
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+    c.addEventListener('dblclick', () => this.fit());
+  }
+
+  private moveSplit(e: PointerEvent): void {
+    const r = this.canvas.getBoundingClientRect();
+    const w = this.iw * this.zoom;
+    this.split = Math.min(1, Math.max(0, (e.clientX - r.left - this.ox) / w));
+    this.requestDraw();
+  }
+}
