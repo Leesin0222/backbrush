@@ -5,6 +5,8 @@ interface BaseDef {
   key: string;
   label: string;
   hint?: string;
+  /** Only show the control when this returns true for the current params. */
+  showIf?: (p: Params) => boolean;
 }
 
 export interface RangeDef extends BaseDef {
@@ -32,7 +34,13 @@ export interface ColorDef extends BaseDef {
   default: string;
 }
 
-export type ParamDef = RangeDef | SelectDef | ToggleDef | ColorDef;
+export interface TextDef extends BaseDef {
+  type: 'text';
+  default: string;
+  maxLength: number;
+}
+
+export type ParamDef = RangeDef | SelectDef | ToggleDef | ColorDef | TextDef;
 
 export function defaultParams(defs: readonly ParamDef[]): Params {
   const out: Params = {};
@@ -81,3 +89,10 @@ export const select = (key: string, label: string, options: [string, string][], 
 export const toggle = (key: string, label: string, def: boolean): ToggleDef => ({ key, label, type: 'toggle', default: def });
 
 export const color = (key: string, label: string, def: string): ColorDef => ({ key, label, type: 'color', default: def });
+
+export const text = (key: string, label: string, def: string, maxLength = 200): TextDef => ({ key, label, type: 'text', default: def, maxLength });
+
+/** Returns a copy of `def` that is only shown when `cond` holds. */
+export function when<T extends ParamDef>(def: T, cond: (p: Params) => boolean): T {
+  return { ...def, showIf: cond };
+}

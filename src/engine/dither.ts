@@ -1,7 +1,7 @@
 import { asciiArt, CHARSETS } from './ascii';
 import { clamp, fromLinear, luma, toLinear } from './color';
 import { diffuse, KERNELS, riemersma, type DiffuseTarget } from './diffusion';
-import { bool, num, range, select, str, toggle, type ParamDef, type Params } from './params';
+import { bool, num, range, select, str, text, toggle, when, type ParamDef, type Params } from './params';
 import type { Quantizer } from './palette';
 import { hash2 } from './random';
 import {
@@ -114,6 +114,8 @@ export const ALGORITHMS: AlgorithmDef[] = [
     params: [
       range('scale', 'Glyph size', 1, 4, 1, 1, '×'),
       select('charset', 'Characters', Object.entries(CHARSETS).map(([k, v]) => [k, v.label]), 'ascii'),
+      when(text('chars', 'Your characters', ' .:-=+*#%@', 64), (p) => p.charset === 'custom'),
+      when(text('text', 'Text', 'BACKBRUSH ', 400), (p) => p.charset === 'text'),
       select('color', 'Coloring', [['mono', 'Ink on paper'], ['color', 'Palette color']], 'mono'),
       toggle('invert', 'Dark ink on light paper', false),
       toggle('diffuse', 'Smooth tones', true),
@@ -142,13 +144,26 @@ export function algorithmParams(s: DitherSettings): Params {
   return { ...out, ...(s.params[s.algorithm] ?? {}) };
 }
 
+/** Motion actually used for an algorithm (boiling adds a noise floor where the seed alone does nothing). */
+export function effectiveMotion(s: DitherSettings, m: Motion): Motion {
+  const cat = ALGORITHM_MAP.get(s.algorithm)?.category;
+  if (m.seed && m.jitter < BOIL_JITTER && (cat === 'diffusion' || cat === 'pattern' || s.algorithm === 'cmyk')) return { ...m, jitter: BOIL_JITTER };
+  return m;
+}
+
+/** Integer phase offsets used by matrix dithers for a given motion (shared with the GPU path). */
+export function matrixOffsets(id: string, m: Motion): [number, number] {
+  if (id === 'blue')
+    return [
+      Math.round(m.offX + (m.seed ? Math.floor(hash2(m.seed, 1, 99) * 64) : 0)),
+      Math.round(m.offY + (m.seed ? Math.floor(hash2(m.seed, 2, 99) * 64) : 0)),
+    ];
+  return [Math.round(m.offX + m.seed * 5), Math.round(m.offY + m.seed * 2)];
+}
+
 function thresholdFor(id: string, p: Params, w: number, h: number, m: Motion): ThresholdFn | null {
-  // when boiling, matrices jump to a new phase each reseed: a coprime stride for the
-  // small periodic ones (guaranteed change), a random jump for blue noise (no drift)
-  const bx = m.offX + m.seed * 5;
-  const by = m.offY + m.seed * 2;
-  const nx = m.offX + (m.seed ? Math.floor(hash2(m.seed, 1, 99) * 64) : 0);
-  const ny = m.offY + (m.seed ? Math.floor(hash2(m.seed, 2, 99) * 64) : 0);
+  // when boiling, matrices jump to a new phase each reseed (see matrixOffsets)
+  const [bx, by] = matrixOffsets(id, m);
   switch (id) {
     case 'bayer2':
       return matrixFn(bayer(2), bx, by);
@@ -163,7 +178,7 @@ function thresholdFor(id: string, p: Params, w: number, h: number, m: Motion): T
     case 'cluster8':
       return matrixFn(clusterDot(8), bx, by);
     case 'blue':
-      return matrixFn(blueNoise(), nx, ny);
+      return matrixFn(blueNoise(), bx, by);
     case 'ign':
       return ignFn(m.offX + (m.seed % 64) * 5.588238, m.offY + (m.seed % 64) * 5.588238);
     case 'random':
@@ -196,14 +211,14 @@ function thresholdFor(id: string, p: Params, w: number, h: number, m: Motion): T
  */
 export function dither(src: Float32Array, w: number, h: number, q: Quantizer, s: DitherSettings, m: Motion = STILL): Uint8ClampedArray {
   const p = algorithmParams(s);
-  const def = ALGORITHM_MAP.get(s.algorithm);
-  if (m.seed && m.jitter < BOIL_JITTER && (def?.category === 'diffusion' || def?.category === 'pattern' || s.algorithm === 'cmyk'))
-    m = { ...m, jitter: BOIL_JITTER };
+  m = effectiveMotion(s, m);
   if (s.algorithm === 'cmyk') return cmykHalftone(src, w, h, p, m);
   if (s.algorithm === 'ascii')
     return asciiArt(src, w, h, q, {
       scale: num(p, 'scale', 1) * m.scaleMul,
       charset: str(p, 'charset', 'ascii'),
+      chars: str(p, 'chars', ' .:-=+*#%@'),
+      text: str(p, 'text', 'BACKBRUSH '),
       color: str(p, 'color', 'mono') === 'color' ? 'color' : 'mono',
       invert: bool(p, 'invert', false),
       linear: s.linear,

@@ -13,6 +13,16 @@ export interface EffectContext {
   /** Seconds into the animation / video. */
   time: number;
   frame: number;
+  /**
+   * Frame pixels per parameter pixel. Draft previews render at 1/f resolution and
+   * pass 1/f here so blur radii, shifts and spacings keep their on-screen size.
+   */
+  unit?: number;
+}
+
+/** A pixel-valued parameter converted to frame pixels. */
+function px(p: Params, key: string, ctx: EffectContext, fallback = 0): number {
+  return num(p, key, fallback) * (ctx.unit ?? 1);
 }
 
 export interface EffectDef {
@@ -50,7 +60,7 @@ export const EFFECTS: EffectDef[] = [
       range('intensity', 'Intensity', 0, 4, 0.05, 1.2),
       color('tint', 'Tint', '#ffffff'),
     ],
-    apply({ width: w, height: h, data }, p) {
+    apply({ width: w, height: h, data }, p, ctx) {
       const th = num(p, 'threshold') * 255;
       const [tr, tg, tb] = hexToRgb(str(p, 'tint', '#ffffff')).map((v) => v / 255);
       const k = num(p, 'intensity');
@@ -66,7 +76,7 @@ export const EFFECTS: EffectDef[] = [
         glow[i * 3 + 1] = g * m;
         glow[i * 3 + 2] = b * m;
       }
-      boxBlur(glow, w, h, 3, num(p, 'radius', 8), 3);
+      boxBlur(glow, w, h, 3, px(p, 'radius', ctx, 8), 3);
       for (let i = 0; i < w * h; i++) {
         data[i * 4] += glow[i * 3] * k * tr;
         data[i * 4 + 1] += glow[i * 3 + 1] * k * tg;
@@ -83,9 +93,9 @@ export const EFFECTS: EffectDef[] = [
       select('mode', 'Mode', [['radial', 'Radial'], ['linear', 'Linear']], 'radial'),
       range('angle', 'Angle', -180, 180, 1, 0, '°'),
     ],
-    apply({ width: w, height: h, data }, p) {
+    apply({ width: w, height: h, data }, p, ctx) {
       const src = data.slice();
-      const amt = num(p, 'amount');
+      const amt = px(p, 'amount', ctx);
       const radial = str(p, 'mode') === 'radial';
       const a = (num(p, 'angle') * Math.PI) / 180;
       const cx = w / 2;
@@ -120,10 +130,10 @@ export const EFFECTS: EffectDef[] = [
       toggle('vertical', 'Vertical', false),
     ],
     apply({ width: w, height: h, data }, p, ctx) {
-      const sp = Math.max(2, num(p, 'spacing', 3));
-      const th = Math.min(sp - 1, num(p, 'thickness', 1));
+      const sp = Math.max(2, Math.round(px(p, 'spacing', ctx, 3)));
+      const th = Math.max(1, Math.min(sp - 1, Math.round(px(p, 'thickness', ctx, 1))));
       const mul = 1 - num(p, 'intensity');
-      const shift = Math.floor(ctx.time * num(p, 'speed'));
+      const shift = Math.floor(ctx.time * px(p, 'speed', ctx));
       const vertical = bool(p, 'vertical');
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
@@ -268,8 +278,8 @@ export const EFFECTS: EffectDef[] = [
       const src = data.slice();
       const seed = timeSeed(p, ctx);
       const amt = num(p, 'amount');
-      const maxShift = num(p, 'shift');
-      const sh = Math.max(1, num(p, 'height', 6));
+      const maxShift = px(p, 'shift', ctx);
+      const sh = Math.max(1, Math.round(px(p, 'height', ctx, 6)));
       const split = bool(p, 'split', true);
       for (let y = 0; y < h; y++) {
         const band = Math.floor(y / sh);
@@ -299,7 +309,7 @@ export const EFFECTS: EffectDef[] = [
     apply({ width: w, height: h, data }, p, ctx) {
       const src = data.slice();
       const seed = timeSeed(p, ctx);
-      const bs = Math.max(2, num(p, 'size', 16));
+      const bs = Math.max(2, Math.round(px(p, 'size', ctx, 16)));
       const amt = num(p, 'amount');
       const bw = Math.ceil(w / bs);
       const bh = Math.ceil(h / bs);
@@ -370,8 +380,8 @@ export const EFFECTS: EffectDef[] = [
     ],
     apply({ width: w, height: h, data }, p, ctx) {
       const src = data.slice();
-      const amp = num(p, 'amplitude');
-      const wl = Math.max(1, num(p, 'wavelength', 80));
+      const amp = px(p, 'amplitude', ctx);
+      const wl = Math.max(1, px(p, 'wavelength', ctx, 80));
       const phase = ctx.time * num(p, 'speed') * Math.PI * 2;
       const horizontal = str(p, 'direction') === 'h';
       for (let y = 0; y < h; y++) {
@@ -392,8 +402,9 @@ export const EFFECTS: EffectDef[] = [
     name: 'Signal Smear',
     group: 'glitch',
     params: [range('decay', 'Trail length', 0, 0.99, 0.01, 0.85), range('threshold', 'Threshold', 0, 1, 0.01, 0.6)],
-    apply({ width: w, height: h, data }, p) {
-      const decay = num(p, 'decay');
+    apply({ width: w, height: h, data }, p, ctx) {
+      // decay is per pixel; keep the trail's on-screen length at other resolutions
+      const decay = Math.pow(num(p, 'decay'), 1 / (ctx.unit ?? 1));
       const th = num(p, 'threshold') * 255;
       for (let y = 0; y < h; y++) {
         let cr = 0;
@@ -423,7 +434,7 @@ export const EFFECTS: EffectDef[] = [
     params: [range('amount', 'Amount', 0, 40, 0.5, 3, 'px'), ...seedParams(12)],
     apply({ width: w, height: h, data }, p, ctx) {
       const seed = timeSeed(p, ctx);
-      const amt = num(p, 'amount');
+      const amt = px(p, 'amount', ctx);
       const dx = Math.round((hash2(0, 0, seed) * 2 - 1) * amt);
       const dy = Math.round((hash2(1, 0, seed) * 2 - 1) * amt);
       if (!dx && !dy) return;

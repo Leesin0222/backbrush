@@ -1,4 +1,5 @@
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { ArrayBufferTarget as Mp4Target, Muxer as Mp4Muxer } from 'mp4-muxer';
+import { ArrayBufferTarget as WebmTarget, Muxer as WebmMuxer } from 'webm-muxer';
 import { zipSync } from 'fflate';
 import type { Frame } from '../engine/effects';
 import { flatten, upscale } from '../engine/frame';
@@ -8,7 +9,8 @@ import { frameToSvg } from '../engine/svg';
 export { upscale };
 
 export type StillFormat = 'png' | 'jpg' | 'webp' | 'svg';
-export type AnimFormat = 'gif' | 'mp4';
+export type VideoFormat = 'mp4' | 'webm';
+export type AnimFormat = 'gif' | VideoFormat;
 export type ExportFormat = StillFormat | AnimFormat;
 
 export const FORMATS: { value: ExportFormat; label: string; animated: boolean }[] = [
@@ -18,6 +20,7 @@ export const FORMATS: { value: ExportFormat; label: string; animated: boolean }[
   { value: 'svg', label: 'SVG (vector)', animated: false },
   { value: 'gif', label: 'GIF (animated)', animated: true },
   { value: 'mp4', label: 'MP4 (H.264)', animated: true },
+  { value: 'webm', label: 'WebM (VP9)', animated: true },
 ];
 
 export interface ExportOptions {
@@ -26,7 +29,7 @@ export interface ExportOptions {
   quality: number;
   svgTransparent: boolean;
   svgDarkestOnly: boolean;
-  /** Keep the source video's audio in MP4 exports. */
+  /** Keep the source video's audio in MP4/WebM exports. */
   audio?: boolean;
 }
 
@@ -56,40 +59,31 @@ export async function copyToClipboard(f: Frame, scale: number): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
 }
 
-export interface FrameSource {
+/** A rendered animation: frames arrive in order (rendering may run ahead in parallel). */
+export interface FrameStream {
   count: number;
   fps: number;
-  /** Produces the i-th fully rendered frame. */
-  get(i: number): Promise<Frame>;
+  frames: AsyncIterable<Frame>;
 }
 
 export type Progress = (done: number, total: number) => void;
 
-export async function encodeGif(src: FrameSource, scale: number, onProgress: Progress, signal: AbortSignal): Promise<Blob> {
+const aborted = () => new DOMException('Export cancelled', 'AbortError');
+
+export async function encodeGif(src: FrameStream, scale: number, onProgress: Progress, signal: AbortSignal): Promise<Blob> {
   const gif = new GifWriter(true);
   const delay = 1000 / src.fps;
-  for (let i = 0; i < src.count; i++) {
-    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-    gif.add(upscale(await src.get(i), scale), delay);
-    onProgress(i + 1, src.count);
+  let i = 0;
+  for await (const f of src.frames) {
+    if (signal.aborted) throw aborted();
+    gif.add(upscale(f, scale), delay);
+    onProgress(++i, src.count);
   }
   return new Blob([gif.finish() as BlobPart], { type: 'image/gif' });
 }
 
-export function mp4Supported(): boolean {
+export function videoSupported(): boolean {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
-}
-
-async function pickAvcCodec(width: number, height: number, bitrate: number, framerate: number): Promise<string> {
-  for (const codec of ['avc1.640034', 'avc1.640033', 'avc1.640028', 'avc1.4d0028', 'avc1.42001f']) {
-    try {
-      const res = await VideoEncoder.isConfigSupported({ codec, width, height, bitrate, framerate });
-      if (res.supported) return codec;
-    } catch {
-      /* try next */
-    }
-  }
-  throw new Error(`H.264 encoding at ${width}×${height} isn't supported by this browser. Try a smaller scale.`);
 }
 
 /** Decodes the audio track of a media file, resampled to 48 kHz. Null when there is none. */
@@ -103,20 +97,44 @@ export async function decodeAudio(file: Blob): Promise<AudioBuffer | null> {
   }
 }
 
-interface AudioPlan {
-  config: AudioEncoderConfig;
-  mux: 'aac' | 'opus';
+interface CodecPlan {
+  config: string;
+  mux: string;
 }
 
-async function pickAudioCodec(sampleRate: number, numberOfChannels: number): Promise<AudioPlan | null> {
-  if (typeof AudioEncoder === 'undefined') return null;
-  const candidates: AudioPlan[] = [
-    { config: { codec: 'mp4a.40.2', sampleRate, numberOfChannels, bitrate: 160_000 }, mux: 'aac' },
-    { config: { codec: 'opus', sampleRate, numberOfChannels, bitrate: 160_000 }, mux: 'opus' },
-  ];
-  for (const c of candidates) {
+const VIDEO_CODECS: Record<VideoFormat, CodecPlan[]> = {
+  mp4: ['avc1.640034', 'avc1.640033', 'avc1.640028', 'avc1.4d0028', 'avc1.42001f'].map((config) => ({ config, mux: 'avc' })),
+  webm: [
+    { config: 'vp09.00.40.08', mux: 'V_VP9' },
+    { config: 'vp09.00.10.08', mux: 'V_VP9' },
+    { config: 'vp8', mux: 'V_VP8' },
+  ],
+};
+
+const AUDIO_CODECS: Record<VideoFormat, CodecPlan[]> = {
+  mp4: [
+    { config: 'mp4a.40.2', mux: 'aac' },
+    { config: 'opus', mux: 'opus' },
+  ],
+  webm: [{ config: 'opus', mux: 'A_OPUS' }],
+};
+
+async function pickVideo(fmt: VideoFormat, width: number, height: number, bitrate: number, framerate: number): Promise<CodecPlan> {
+  for (const c of VIDEO_CODECS[fmt]) {
     try {
-      if ((await AudioEncoder.isConfigSupported(c.config)).supported) return c;
+      if ((await VideoEncoder.isConfigSupported({ codec: c.config, width, height, bitrate, framerate })).supported) return c;
+    } catch {
+      /* try next */
+    }
+  }
+  throw new Error(`${fmt.toUpperCase()} encoding at ${width}×${height} isn't supported by this browser. Try a smaller scale.`);
+}
+
+async function pickAudio(fmt: VideoFormat, sampleRate: number, numberOfChannels: number): Promise<CodecPlan | null> {
+  if (typeof AudioEncoder === 'undefined') return null;
+  for (const c of AUDIO_CODECS[fmt]) {
+    try {
+      if ((await AudioEncoder.isConfigSupported({ codec: c.config, sampleRate, numberOfChannels, bitrate: 160_000 })).supported) return c;
     } catch {
       /* try next */
     }
@@ -124,22 +142,32 @@ async function pickAudioCodec(sampleRate: number, numberOfChannels: number): Pro
   return null;
 }
 
-/** Encodes the first `seconds` of audio into the muxer; throws if the encoder fails. */
-async function muxAudio(muxer: Muxer<ArrayBufferTarget>, audio: AudioBuffer, plan: AudioPlan, seconds: number): Promise<void> {
-  const { sampleRate, numberOfChannels } = plan.config;
+/** The subset of mp4-muxer / webm-muxer we use. */
+interface AnyMuxer {
+  addVideoChunk(chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata): void;
+  addAudioChunk(chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata): void;
+  finalize(): void;
+  target: { buffer: ArrayBuffer };
+}
+
+/** Encodes `seconds` of audio starting at `offset` into the muxer; throws if the encoder fails. */
+async function muxAudio(muxer: AnyMuxer, audio: AudioBuffer, codec: string, channels: number, offset: number, seconds: number): Promise<void> {
+  const sampleRate = 48_000;
   let failure: Error | null = null;
   const enc = new AudioEncoder({
     output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
     error: (e) => (failure = e instanceof Error ? e : new Error(String(e))),
   });
-  enc.configure(plan.config);
-  const total = Math.min(audio.length, Math.round(seconds * sampleRate));
+  enc.configure({ codec, sampleRate, numberOfChannels: channels, bitrate: 160_000 });
+  const first = Math.min(audio.length, Math.round(offset * sampleRate));
+  const total = Math.min(audio.length - first, Math.round(seconds * sampleRate));
   const block = 4800;
   for (let start = 0; start < total; start += block) {
     const n = Math.min(block, total - start);
-    const data = new Float32Array(n * numberOfChannels);
-    for (let c = 0; c < numberOfChannels; c++) data.set(audio.getChannelData(Math.min(c, audio.numberOfChannels - 1)).subarray(start, start + n), c * n);
-    const ad = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: n, numberOfChannels, timestamp: Math.round((start / sampleRate) * 1e6), data });
+    const data = new Float32Array(n * channels);
+    for (let c = 0; c < channels; c++)
+      data.set(audio.getChannelData(Math.min(c, audio.numberOfChannels - 1)).subarray(first + start, first + start + n), c * n);
+    const ad = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: n, numberOfChannels: channels, timestamp: Math.round((start / sampleRate) * 1e6), data });
     enc.encode(ad);
     ad.close();
     if (failure) break;
@@ -149,54 +177,110 @@ async function muxAudio(muxer: Muxer<ArrayBufferTarget>, audio: AudioBuffer, pla
   if (failure) throw failure;
 }
 
-export async function encodeMp4(
-  src: FrameSource,
+/** MP4 (H.264 + AAC/Opus) or WebM (VP9 + Opus) via WebCodecs. `audioOffset` trims the source audio. */
+export async function encodeVideo(
+  fmt: VideoFormat,
+  src: FrameStream,
   scale: number,
   onProgress: Progress,
   signal: AbortSignal,
   audio: AudioBuffer | null = null,
+  audioOffset = 0,
 ): Promise<Blob> {
-  if (!mp4Supported()) throw new Error('MP4 export needs WebCodecs (Chrome, Edge, Safari 17+, Firefox 130+).');
-  const first = upscale(await src.get(0), scale, true);
+  if (!videoSupported()) throw new Error('Video export needs WebCodecs (Chrome, Edge, Safari 17+, Firefox 130+).');
+  const it = src.frames[Symbol.asyncIterator]();
+  const firstRes = await it.next();
+  if (firstRes.done) throw new Error('Nothing to export');
+  const first = upscale(firstRes.value, scale, true);
   const { width, height } = first;
   // dithered content is all high-frequency detail; give the encoder plenty of bits
   const bitrate = Math.min(60_000_000, Math.max(2_000_000, width * height * src.fps * 0.5));
-  const codec = await pickAvcCodec(width, height, bitrate, src.fps);
-  const plan = audio ? await pickAudioCodec(48_000, Math.min(2, audio.numberOfChannels)) : null;
-  const muxer = new Muxer({
-    target: new ArrayBufferTarget(),
-    video: { codec: 'avc', width, height, frameRate: src.fps },
-    audio: plan ? { codec: plan.mux, sampleRate: 48_000, numberOfChannels: plan.config.numberOfChannels } : undefined,
-    fastStart: 'in-memory',
-    firstTimestampBehavior: 'offset',
-  });
-  if (audio && plan) await muxAudio(muxer, audio, plan, src.count / src.fps);
+  const video = await pickVideo(fmt, width, height, bitrate, src.fps);
+  const channels = audio ? Math.min(2, audio.numberOfChannels) : 0;
+  const aud = audio ? await pickAudio(fmt, 48_000, channels) : null;
+
+  const muxer: AnyMuxer =
+    fmt === 'mp4'
+      ? new Mp4Muxer({
+          target: new Mp4Target(),
+          video: { codec: video.mux as 'avc', width, height, frameRate: src.fps },
+          audio: aud ? { codec: aud.mux as 'aac' | 'opus', sampleRate: 48_000, numberOfChannels: channels } : undefined,
+          fastStart: 'in-memory',
+          firstTimestampBehavior: 'offset',
+        })
+      : new WebmMuxer({
+          target: new WebmTarget(),
+          video: { codec: video.mux, width, height, frameRate: src.fps },
+          audio: aud ? { codec: aud.mux, sampleRate: 48_000, numberOfChannels: channels } : undefined,
+          firstTimestampBehavior: 'offset',
+        });
+  if (audio && aud) await muxAudio(muxer, audio, aud.config, channels, audioOffset, src.count / src.fps);
+
   let failure: Error | null = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
     error: (e) => (failure = e instanceof Error ? e : new Error(String(e))),
   });
-  encoder.configure({ codec, width, height, bitrate, framerate: src.fps, latencyMode: 'quality' });
+  encoder.configure({ codec: video.config, width, height, bitrate, framerate: src.fps, latencyMode: 'quality' });
   const frameDur = 1_000_000 / src.fps;
+  const keyEvery = Math.max(1, Math.round(src.fps * 2));
+  const push = (f: Frame, i: number) => {
+    const vf = new VideoFrame(frameCanvas(f), { timestamp: Math.round(i * frameDur), duration: Math.round(frameDur) });
+    encoder.encode(vf, { keyFrame: i % keyEvery === 0 });
+    vf.close();
+  };
   try {
-    for (let i = 0; i < src.count; i++) {
-      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
+    push(first, 0);
+    onProgress(1, src.count);
+    let i = 1;
+    for (let r = await it.next(); !r.done; r = await it.next()) {
+      if (signal.aborted) throw aborted();
       if (failure) throw failure;
-      const f = i === 0 ? first : upscale(await src.get(i), scale, true);
-      const vf = new VideoFrame(frameCanvas(f), { timestamp: Math.round(i * frameDur), duration: Math.round(frameDur) });
-      encoder.encode(vf, { keyFrame: i % Math.max(1, Math.round(src.fps * 2)) === 0 });
-      vf.close();
+      push(upscale(r.value, scale, true), i);
       // keep the encoder queue short so memory stays bounded
-      while (encoder.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
-      onProgress(i + 1, src.count);
+      while (encoder.encodeQueueSize > 8) await new Promise((res) => setTimeout(res, 5));
+      onProgress(++i, src.count);
     }
     await encoder.flush();
     if (failure) throw failure;
   } finally {
     if (encoder.state !== 'closed') encoder.close();
+    await it.return?.();
   }
   muxer.finalize();
-  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+  return new Blob([muxer.target.buffer], { type: fmt === 'mp4' ? 'video/mp4' : 'video/webm' });
+}
+
+/**
+ * Renders frames with up to `ahead` renders in flight while yielding them in order.
+ * `prepare` runs sequentially (e.g. video seeks); `render` may run in parallel.
+ */
+export async function* orderedFrames<T>(
+  count: number,
+  ahead: number,
+  prepare: (i: number) => Promise<T>,
+  render: (prepared: T, i: number) => Promise<Frame>,
+  signal: AbortSignal,
+): AsyncGenerator<Frame> {
+  const inflight: Promise<Frame>[] = [];
+  let next = 0;
+  const launch = async () => {
+    const prepared = await prepare(next);
+    inflight.push(render(prepared, next));
+    next++;
+  };
+  try {
+    while (next < count && inflight.length < ahead) await launch();
+    while (inflight.length) {
+      if (signal.aborted) throw aborted();
+      const f = await inflight.shift()!;
+      if (next < count) await launch();
+      yield f;
+    }
+  } finally {
+    // let stragglers settle so their errors aren't reported as unhandled
+    await Promise.allSettled(inflight);
+  }
 }
 
 export function zipFiles(files: { name: string; data: Uint8Array }[]): Blob {
