@@ -3,11 +3,13 @@ import { EFFECTS, EFFECT_MAP } from '../engine/effects';
 import { BUILTIN_PALETTES, extractPalette, paletteToHexFile, parsePalette, sortByLuma } from '../engine/palette';
 import { DEFAULT_ADJUST } from '../engine/adjust';
 import { DEFAULT_ANIMATION, type Settings } from '../engine/settings';
+import { EASES, pathLabel, type Ease } from '../engine/keyframes';
 import type { App } from './app';
 import { paramControl, rangeRow, segmented, selectRow, toggleRow } from './controls';
 import { baseName, download, h, pickFiles, toast } from './dom';
 import { FORMATS } from './exporter';
 import { fx } from './presets';
+import type { ParamDef, ParamValue } from '../engine/params';
 
 type Section = { id: string; title: string; badge?: string; body: () => (HTMLElement | null)[] };
 
@@ -19,6 +21,12 @@ export function buildSidebar(app: App): HTMLElement[] {
     { id: 'palette', title: 'Palette', badge: `${app.s.palette.colors.length} colors`, body: () => paletteSection(app) },
     { id: 'effects', title: 'Effects', badge: app.s.effects.length ? String(app.s.effects.length) : undefined, body: () => effectsSection(app) },
     { id: 'animation', title: 'Animation', badge: app.animated ? 'live' : undefined, body: () => animationSection(app) },
+    {
+      id: 'keyframes',
+      title: 'Keyframes',
+      badge: Object.keys(app.s.keyframes).length ? `${Object.keys(app.s.keyframes).length} tracks` : undefined,
+      body: () => keyframesSection(app),
+    },
     { id: 'export', title: 'Export', body: () => exportSection(app) },
   ];
   return sections.map((sec) => {
@@ -35,6 +43,41 @@ export function buildSidebar(app: App): HTMLElement[] {
 
 const set = (app: App, fn: (s: Settings) => void, structural = false) => app.store.update(fn, structural ? 'structure' : 'value');
 
+/** Range control bound to a keyframeable settings path. */
+function kfRange(
+  app: App,
+  path: string,
+  o: { label: string; value: number; min: number; max: number; step: number; def?: number; unit?: string; hint?: string },
+  setStatic: (s: Settings, v: number) => void,
+): HTMLElement {
+  return rangeRow({
+    ...o,
+    value: app.displayValue(path, o.value),
+    kf: app.keyframeHooks(path),
+    onInput: (v) => app.setParam(path, v, (s) => setStatic(s, v)),
+  });
+}
+
+/** ParamDef control; numeric ranges are keyframeable through `path`. */
+function param(
+  app: App,
+  path: string,
+  def: ParamDef,
+  value: ParamValue | undefined,
+  write: (s: Settings, v: ParamValue) => void,
+): HTMLElement {
+  if (def.type === 'range') {
+    const v = typeof value === 'number' ? value : def.default;
+    return paramControl(
+      def,
+      app.displayValue(path, v),
+      (nv) => app.setParam(path, nv as number, (s) => write(s, nv)),
+      app.keyframeHooks(path),
+    );
+  }
+  return paramControl(def, value, (nv) => set(app, (s) => write(s, nv)));
+}
+
 function sourceSection(app: App): HTMLElement[] {
   const src = app.source;
   const proc = src.processSize(app.s.pixelSize, app.ui.maxSize);
@@ -45,6 +88,11 @@ function sourceSection(app: App): HTMLElement[] {
       h('button', { class: 'btn', onclick: () => app.openFile() }, 'Open…'),
       h('button', { class: 'btn', onclick: () => app.startCamera() }, 'Camera'),
       h('button', { class: 'btn ghost', onclick: () => app.loadDemo() }, 'Demo'),
+    ),
+    h(
+      'button',
+      { class: 'btn ghost small', title: 'Save settings + source as a .backbrush file (⌘S)', onclick: () => app.saveProject() },
+      'Save project…',
     ),
     h(
       'div',
@@ -71,20 +119,16 @@ function sourceSection(app: App): HTMLElement[] {
         app.refresh(true);
       },
     ),
-  ];
+    toggleRow('Keep transparency', app.s.transparency, (v) => set(app, (s) => (s.transparency = v), true)),
+    app.s.transparency ? h('p', { class: 'hint' }, 'Transparent areas stay transparent (1-bit alpha) in PNG, WebP, GIF and SVG.') : null,
+  ].filter(Boolean) as HTMLElement[];
 }
 
 function adjustSection(app: App): HTMLElement[] {
   const a = app.s.adjust;
   const row = (key: keyof typeof a, label: string, min: number, max: number, step: number) =>
-    rangeRow({
-      label,
-      value: a[key] as number,
-      min,
-      max,
-      step,
-      def: DEFAULT_ADJUST[key] as number,
-      onInput: (v) => set(app, (s) => ((s.adjust[key] as number) = v)),
+    kfRange(app, `adjust.${key}`, { label, value: a[key] as number, min, max, step, def: DEFAULT_ADJUST[key] as number }, (s, v) => {
+      (s.adjust[key] as number) = v;
     });
   return [
     row('brightness', 'Brightness', -1, 1, 0.01),
@@ -126,7 +170,9 @@ function ditherSection(app: App): HTMLElement[] {
       h('button', { class: 'btn icon', title: 'Browse all algorithms (G)', onclick: () => app.openGallery() }, '▦'),
     ),
   ];
-  if (def.id !== 'cmyk') {
+  // CMYK uses fixed inks; ASCII picks glyphs per cell, so the per-pixel controls don't apply
+  const perPixel = def.id !== 'cmyk' && def.id !== 'ascii';
+  if (perPixel)
     out.push(
       h(
         'div',
@@ -143,6 +189,9 @@ function ditherSection(app: App): HTMLElement[] {
           ? 'Maps brightness onto the palette from dark to light, like a gradient map.'
           : 'Picks the closest palette color for each pixel. Best for full-color palettes.',
       ),
+    );
+  if (def.id !== 'cmyk')
+    out.push(
       toggleRow('Gamma-correct (linear light)', d.linear, (v) => set(app, (s) => (s.dither.linear = v), true)),
       h(
         'p',
@@ -152,30 +201,26 @@ function ditherSection(app: App): HTMLElement[] {
           : 'Classic sRGB dithering: midtones come out lighter than the source.',
       ),
     );
+  if (perPixel) {
     if (def.id !== 'threshold')
       out.push(
-        rangeRow({
-          label: isDiffusion ? 'Diffusion' : 'Spread',
-          value: d.spread,
-          min: 0,
-          max: 1.5,
-          step: 0.01,
-          def: 1,
-          onInput: (v) => set(app, (s) => (s.dither.spread = v)),
+        kfRange(app, 'dither.spread', { label: isDiffusion ? 'Diffusion' : 'Spread', value: d.spread, min: 0, max: 1.5, step: 0.01, def: 1 }, (s, v) => {
+          s.dither.spread = v;
         }),
       );
-    out.push(rangeRow({ label: 'Bias', value: d.bias, min: -1, max: 1, step: 0.01, def: 0, onInput: (v) => set(app, (s) => (s.dither.bias = v)) }));
+    out.push(
+      kfRange(app, 'dither.bias', { label: 'Bias', value: d.bias, min: -1, max: 1, step: 0.01, def: 0 }, (s, v) => {
+        s.dither.bias = v;
+      }),
+    );
     if (isDiffusion && def.id !== 'riemersma')
       out.push(toggleRow('Serpentine scan', d.serpentine, (v) => set(app, (s) => (s.dither.serpentine = v))));
   }
   for (const p of def.params) {
-    out.push(
-      paramControl(p, params[p.key], (v) =>
-        set(app, (s) => {
-          s.dither.params[def.id] = { ...(s.dither.params[def.id] ?? {}), [p.key]: v };
-        }),
-      ),
-    );
+    const write = (s: Settings, v: number | string | boolean) => {
+      s.dither.params[def.id] = { ...(s.dither.params[def.id] ?? {}), [p.key]: v };
+    };
+    out.push(param(app, `dither.params.${def.id}.${p.key}`, p, params[p.key], write));
   }
   return out.filter(Boolean) as HTMLElement[];
 }
@@ -348,7 +393,12 @@ function effectsSection(app: App): HTMLElement[] {
         title: 'Duplicate',
         onclick: () => set(app, (s) => s.effects.splice(i + 1, 0, { ...fx(inst.type), params: { ...inst.params }, enabled: inst.enabled }), true),
       }, '⧉'),
-      h('button', { class: 'btn icon tiny danger', title: 'Remove', onclick: () => set(app, (s) => s.effects.splice(i, 1), true) }, '×'),
+      h('button', { class: 'btn icon tiny danger', title: 'Remove', onclick: () =>
+          set(app, (s) => {
+            s.effects.splice(i, 1);
+            app.pruneKeyframes(s);
+          }, true),
+      }, '×'),
     );
     const body = collapsed
       ? null
@@ -356,11 +406,10 @@ function effectsSection(app: App): HTMLElement[] {
           'div',
           { class: 'fx-body' },
           ...def.params.map((pd) =>
-            paramControl(pd, inst.params[pd.key], (v) =>
-              set(app, (s) => {
-                s.effects[i].params = { ...s.effects[i].params, [pd.key]: v };
-              }),
-            ),
+            param(app, `effects.${inst.uid}.${pd.key}`, pd, inst.params[pd.key], (s, v) => {
+              const fx = s.effects.find((e) => e.uid === inst.uid);
+              if (fx) fx.params = { ...fx.params, [pd.key]: v };
+            }),
           ),
         );
     const card = h('div', { class: `fx-card${inst.enabled ? '' : ' off'}`, 'data-index': String(i) }, head, body);
@@ -391,11 +440,22 @@ function effectsSection(app: App): HTMLElement[] {
 
   return [
     add,
+    list.length
+      ? toggleRow('Effects at source resolution', app.s.effectsHiRes, (v) => set(app, (s) => (s.effectsHiRes = v), true))
+      : null,
+    list.length && app.s.effectsHiRes
+      ? h('p', { class: 'hint' }, 'Effects run after upscaling, so scanlines and CRT masks stay fine at large pixel sizes. Slower.')
+      : null,
     ...(cards.filter(Boolean) as HTMLElement[]),
     list.length
-      ? h('button', { class: 'btn ghost small', onclick: () => set(app, (s) => (s.effects = []), true) }, 'Clear all effects')
+      ? h('button', { class: 'btn ghost small', onclick: () =>
+            set(app, (s) => {
+              s.effects = [];
+              app.pruneKeyframes(s);
+            }, true),
+        }, 'Clear all effects')
       : h('p', { class: 'hint' }, 'Stack effects on top of the dither. They run top to bottom; drag to reorder.'),
-  ];
+  ].filter(Boolean) as HTMLElement[];
 }
 
 function animationSection(app: App): HTMLElement[] {
@@ -457,6 +517,7 @@ function exportSection(app: App): HTMLElement[] {
       ? rangeRow({ label: 'Quality', value: o.quality, min: 0.3, max: 1, step: 0.01, onInput: (v) => (o.quality = v) })
       : null,
     o.format === 'svg' ? toggleRow('Transparent background', o.svgTransparent, (v) => (o.svgTransparent = v)) : null,
+    o.format === 'mp4' && app.source.kind === 'video' ? toggleRow('Include source audio', o.audio !== false, (v) => (o.audio = v)) : null,
     o.format === 'svg' ? toggleRow('Darkest color only (plotter / embroidery)', o.svgDarkestOnly, (v) => (o.svgDarkestOnly = v)) : null,
     h(
       'div',
@@ -476,4 +537,74 @@ function exportSection(app: App): HTMLElement[] {
     h('button', { class: 'btn ghost small', onclick: () => app.batch() }, 'Batch process images → ZIP…'),
   ];
   return out.filter(Boolean) as HTMLElement[];
+}
+
+function keyframesSection(app: App): HTMLElement[] {
+  const tracks = Object.entries(app.s.keyframes);
+  const intro = h(
+    'p',
+    { class: 'hint' },
+    'Hover a slider and click ◇ to keyframe it at the playhead. Move the playhead and change the value to add more keys. ◆ on the timeline jumps to a key.',
+  );
+  if (!tracks.length) return [intro];
+  const fmt = (v: number) => (Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(2));
+  const rows = tracks.map(([path, keys]) => {
+    const ease = keys.every((k) => k.ease === keys[0].ease) ? keys[0].ease : '';
+    const sel = h(
+      'select',
+      {
+        class: 'small-select',
+        title: 'Interpolation',
+        onchange: () =>
+          set(app, (s) => {
+            s.keyframes[path] = s.keyframes[path].map((k) => ({ ...k, ease: sel.value as Ease }));
+          }, true),
+      },
+      ease ? null : h('option', { value: '' }, 'Mixed'),
+      ...EASES.map(([v, l]) => h('option', { value: v }, l)),
+    );
+    sel.value = ease;
+    return h(
+      'div',
+      { class: 'kf-track' },
+      h(
+        'div',
+        { class: 'kf-track-head' },
+        h('span', { class: 'kf-name', title: path }, pathLabel(app.s, path)),
+        sel,
+        h('button', {
+          class: 'btn icon tiny danger',
+          title: 'Delete track',
+          onclick: () =>
+            set(app, (s) => {
+              delete s.keyframes[path];
+            }, true),
+        }, '×'),
+      ),
+      h(
+        'div',
+        { class: 'kf-keys' },
+        ...keys.map((k) =>
+          h('button', {
+            class: 'kf-chip',
+            title: 'Jump to key · right-click to delete',
+            onclick: () => void app.seek(k.t),
+            oncontextmenu: (e: Event) => {
+              e.preventDefault();
+              set(app, (s) => {
+                const rest = s.keyframes[path].filter((x) => x !== s.keyframes[path].find((y) => y.t === k.t));
+                if (rest.length) s.keyframes[path] = rest;
+                else delete s.keyframes[path];
+              }, true);
+            },
+          }, `${k.t.toFixed(2)}s · ${fmt(k.v)}`),
+        ),
+      ),
+    );
+  });
+  return [
+    intro,
+    ...rows,
+    h('button', { class: 'btn ghost small', onclick: () => set(app, (s) => (s.keyframes = {}), true) }, 'Clear all keyframes'),
+  ];
 }

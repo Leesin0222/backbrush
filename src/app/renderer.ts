@@ -10,6 +10,7 @@ export interface RenderJob {
   time: number;
   frame: number;
   resScale?: number;
+  effectScale?: number;
 }
 
 export interface RenderResult extends Frame {

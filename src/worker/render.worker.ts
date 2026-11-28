@@ -11,6 +11,7 @@ export interface WorkerRequest {
   time: number;
   frame: number;
   resScale?: number;
+  effectScale?: number;
 }
 
 export type WorkerResponse =

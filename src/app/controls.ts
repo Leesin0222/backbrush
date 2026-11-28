@@ -6,6 +6,17 @@ function decimals(step: number): number {
   return Math.min(3, Math.ceil(-Math.log10(step)));
 }
 
+export type KeyState = 'none' | 'track' | 'key';
+
+/** Keyframe hooks for a slider. */
+export interface KeyframeHooks {
+  state: KeyState;
+  /** Diamond button: add / remove a key at the current time. */
+  toggle: () => void;
+  /** Receives live updates while the playhead moves: (animated value, is there a key here). */
+  bind: (update: (v: number, atKey: boolean) => void) => void;
+}
+
 export interface RangeOpts {
   label: string;
   value: number;
@@ -16,28 +27,71 @@ export interface RangeOpts {
   unit?: string;
   hint?: string;
   onInput: (v: number) => void;
+  kf?: KeyframeHooks;
 }
 
-/** Labelled slider. Double-click the label to reset; click the value to type a number. */
+/**
+ * Labelled slider. Double-click the label to reset; click the value to type a
+ * number in place. With `kf`, a ◆ button keyframes the parameter.
+ */
 export function rangeRow(o: RangeOpts): HTMLElement {
   const dec = decimals(o.step);
   const fmt = (v: number) => v.toFixed(dec) + (o.unit ?? '');
   const val = h('button', { class: 'val', type: 'button', title: 'Click to type a value' }, fmt(o.value));
-  const input = h('input', { type: 'range', min: o.min, max: o.max, step: o.step, value: String(o.value) });
+  const input = h('input', { type: 'range', min: o.min, max: o.max, step: o.step, value: String(o.value), 'aria-label': o.label });
+  let diamond: HTMLButtonElement | null = null;
+  const setDiamond = (st: KeyState) => {
+    if (!diamond) return;
+    diamond.className = `kf ${st}`;
+    diamond.textContent = st === 'key' ? '◆' : '◇';
+    diamond.title = st === 'key' ? 'Remove keyframe here' : st === 'track' ? 'Add keyframe here' : 'Animate: add a keyframe at the playhead';
+  };
+  const show = (v: number) => {
+    input.value = String(v);
+    val.textContent = fmt(v);
+  };
   const set = (v: number) => {
     const c = Math.min(o.max, Math.max(o.min, v));
-    input.value = String(c);
-    val.textContent = fmt(c);
+    show(c);
     o.onInput(c);
+    if (o.kf && o.kf.state !== 'none') setDiamond('key');
   };
   input.addEventListener('input', () => set(parseFloat(input.value)));
   val.addEventListener('click', () => {
-    const typed = prompt(o.label, String(parseFloat(input.value)));
-    if (typed !== null && typed.trim() !== '' && Number.isFinite(+typed)) set(+typed);
+    const edit = h('input', { type: 'number', class: 'num-input', step: o.step, min: o.min, max: o.max, value: input.value });
+    let closed = false;
+    const close = (commit: boolean) => {
+      if (closed) return;
+      closed = true;
+      if (commit && edit.value.trim() !== '' && Number.isFinite(+edit.value)) set(+edit.value);
+      edit.replaceWith(val);
+    };
+    edit.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') close(true);
+      else if (e.key === 'Escape') close(false);
+    });
+    edit.addEventListener('blur', () => close(true));
+    val.replaceWith(edit);
+    edit.focus();
+    edit.select();
   });
   const label = h('span', { class: 'label', title: o.hint ?? (o.def !== undefined ? 'Double-click to reset' : '') }, o.label);
   if (o.def !== undefined) label.addEventListener('dblclick', () => set(o.def!));
-  return h('div', { class: 'row range' }, h('div', { class: 'row-head' }, label, val), input);
+  if (o.kf) {
+    diamond = h('button', { type: 'button', onclick: () => o.kf!.toggle() });
+    setDiamond(o.kf.state);
+    o.kf.bind((v, atKey) => {
+      if (document.activeElement !== input) show(Math.min(o.max, Math.max(o.min, v)));
+      setDiamond(atKey ? 'key' : 'track');
+    });
+  }
+  return h(
+    'div',
+    { class: `row range${o.kf && o.kf.state !== 'none' ? ' animated' : ''}` },
+    h('div', { class: 'row-head' }, label, h('span', { class: 'row-tools' }, diamond, val)),
+    input,
+  );
 }
 
 export function selectRow(
@@ -94,10 +148,16 @@ export function segmented(value: string, options: [string, string][], onChange: 
 }
 
 /** Builds the right control for a ParamDef. */
-export function paramControl(def: ParamDef, value: ParamValue | undefined, onChange: (v: ParamValue) => void): HTMLElement {
+export function paramControl(
+  def: ParamDef,
+  value: ParamValue | undefined,
+  onChange: (v: ParamValue) => void,
+  kf?: KeyframeHooks,
+): HTMLElement {
   switch (def.type) {
     case 'range':
       return rangeRow({
+        kf,
         label: def.label,
         value: typeof value === 'number' ? value : def.default,
         min: def.min,
