@@ -180,6 +180,12 @@ export class Source {
     return fps;
   }
 
+  /** Any image (e.g. a decoded VideoFrame) scaled to this source's processing size. */
+  grabFrom(el: CanvasImageSource, pixelSize: number, maxSize: number): Grab {
+    const { width, height } = this.processSize(pixelSize, maxSize);
+    return drawScaled(el, width, height, this.scratch, this.sctx);
+  }
+
   /** Current frame scaled to exactly w×h (not cached; used for thumbnails). */
   grabAt(w: number, h: number): Grab | null {
     if (!this.el || !this.width) return null;

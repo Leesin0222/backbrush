@@ -42,6 +42,14 @@ export const KO: Record<string, string> = {
   Surprise: '랜덤',
   'Randomize dither & palette (R)': '디더와 팔레트를 무작위로 (R)',
   Language: '언어',
+  More: '더 보기',
+  Algorithm: '알고리즘',
+  'Save as preset': '프리셋으로 저장',
+  'Delete preset': '프리셋 삭제',
+  Settings: '설정',
+  'Show settings': '설정 보기',
+  'Expand settings': '설정 크게 보기',
+  'Collapse settings': '설정 작게 보기',
   'Export (⌘E)': '내보내기 (⌘E)',
   'Play / pause': '재생 / 일시정지',
   'Play / pause (Space)': '재생 / 일시정지 (Space)',
@@ -142,7 +150,9 @@ export const KO: Record<string, string> = {
 
   // palette
   'Add color': '색 추가',
-  '{c} · click to edit, right-click to remove': '{c} · 클릭해서 편집, 우클릭해서 삭제',
+  '{c} · click to edit, right-click or Delete to remove': '{c} · 클릭해서 편집, 우클릭하거나 Delete 키로 삭제',
+  'Color {n}: {c}': '색 {n}: {c}',
+  'Preview. Arrow keys pan, + and − zoom, F fits.': '미리보기. 화살표 키로 이동하고 +, −로 확대·축소, F로 화면에 맞춥니다.',
   'Palette library…': '팔레트 라이브러리…',
   'Palette library': '팔레트 라이브러리',
   Reverse: '뒤집기',
@@ -176,6 +186,19 @@ export const KO: Record<string, string> = {
     'Lospec에서 팔레트를 불러오지 못했습니다. 이름을 확인하거나, HEX 코드를 복사해 위에 붙여넣으세요.',
 
   // mask
+  'Choose where the dither applies. Outside the mask you see the original image, or nothing.': '디더를 적용할 영역을 정합니다. 마스크 바깥은 원본 이미지가 보이거나 비어 있습니다.',
+  Tool: '도구',
+  'Magic wand': '마술봉',
+  Paints: '칠하는 대상',
+  Hardness: '경도',
+  Tolerance: '허용 범위',
+  'Click the image to select an area of similar colour.': '이미지를 누르면 비슷한 색의 영역이 선택됩니다.',
+  'Undo mask edit (⌘Z while painting)': '마스크 편집 실행 취소 (칠하는 중 ⌘Z)',
+  Feather: '페더',
+  'Select by brightness': '밝기로 선택',
+  From: '시작',
+  To: '끝',
+  'Make mask': '마스크 만들기',
   'Paint where the dither applies. Unpainted areas show the original image (or stay transparent).':
     '디더를 적용할 곳을 칠하세요. 칠하지 않은 부분은 원본이 보이거나 투명하게 남습니다.',
   'Toggle mask painting (M)': '마스크 칠하기 켜기/끄기 (M)',
@@ -293,6 +316,13 @@ export const KO: Record<string, string> = {
   'Delete track': '트랙 삭제',
   'Jump to key · right-click to delete': '키로 이동 · 우클릭해서 삭제',
   'Clear all keyframes': '키프레임 모두 지우기',
+  Curves: '커브',
+  'Edit curves': '커브 편집',
+  'Keyframe curves': '키프레임 커브',
+  'Keyframe curves (K)': '키프레임 커브 (K)',
+  'Drag keys to change time and value · double-click to add or remove · click to seek':
+    '키를 끌어 시간과 값을 바꿉니다 · 더블클릭으로 추가하거나 삭제 · 클릭하면 그 시간으로 이동',
+  'No keyframes yet. Click ◇ next to any slider to animate it.': '아직 키프레임이 없습니다. 슬라이더 옆 ◇를 누르면 애니메이션을 넣을 수 있습니다.',
   'Animate: add a keyframe at the playhead': '애니메이션: 재생 헤드 위치에 키 추가',
   'Add keyframe here': '여기에 키 추가',
   'Remove keyframe here': '여기 키 삭제',
@@ -369,6 +399,8 @@ export const KO: Record<string, string> = {
 
   'This browser can’t encode this video format. Try GIF, or another browser.': '이 브라우저는 이 영상 포맷으로 인코딩할 수 없습니다. GIF나 다른 브라우저를 써 보세요.',
   'not supported here': '이 브라우저에서 지원 안 됨',
+
+  'The video ended early': '영상이 예상보다 일찍 끝났습니다',
 
   // app & sharing
   'Backbrush was updated. Reload to use the new version.': 'Backbrush가 업데이트되었습니다. 새로고침하면 새 버전이 적용됩니다.',

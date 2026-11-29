@@ -30,7 +30,7 @@ async function boot(page) {
 /** Exports the current look as PNG/GIF through the app's own export flow. */
 async function exportAs(page, format) {
   const d = page.locator('details[data-id="export"]');
-  if (!(await d.evaluate((el) => el.open))) await d.locator('summary').click();
+  if (!(await d.evaluate((el) => el.open))) await d.locator(':scope > summary').click();
   await d.locator('select').first().selectOption(format);
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), d.locator('.btn.accent').click()]);
   return readFileSync(await dl.path());
@@ -142,7 +142,30 @@ try {
   await boot(page);
   await preset(page, 'Riso Zine');
   // close Source and Dither, open Effects so the stack is visible
-  for (const id of ['source', 'dither', 'effects']) await page.click(`details[data-id="${id}"] > summary`);
+  for (const [id, open] of [['source', false], ['dither', false], ['palette', true], ['effects', true]]) {
+    const d = page.locator(`details[data-id="${id}"]`);
+    if ((await d.evaluate((el) => el.open)) !== open) await d.locator(':scope > summary').click();
+  }
+  // a couple of animated values, shown in the curve editor
+  await page.evaluate(() => {
+    const app = window.__app;
+    const d = app.duration;
+    app.store.update((s) => {
+      s.keyframes = {
+        'adjust.contrast': [
+          { t: 0, v: 0, ease: 'smooth' },
+          { t: d * 0.45, v: 0.8, ease: 'smooth' },
+          { t: d, v: -0.3, ease: 'smooth' },
+        ],
+        'dither.spread': [
+          { t: 0, v: 0.3, ease: 'linear' },
+          { t: d * 0.7, v: 1.4, ease: 'smooth' },
+          { t: d, v: 0.9, ease: 'smooth' },
+        ],
+      };
+    }, 'structure');
+  });
+  await page.keyboard.press('k');
   await page.mouse.move(10, 10);
   await page.waitForTimeout(800);
   await page.evaluate(() => document.getElementById('toast')?.remove());

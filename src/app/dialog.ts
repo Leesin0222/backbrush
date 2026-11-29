@@ -1,4 +1,4 @@
-import { h } from './dom';
+import { h, trapFocus } from './dom';
 import { t } from './i18n';
 
 interface DialogOpts {
@@ -16,6 +16,7 @@ function open(o: DialogOpts): Promise<string | null> {
     const done = (v: string | null) => {
       el.remove();
       window.removeEventListener('keydown', onKey, true);
+      release();
       resolve(v);
     };
     const ok = () => done(input ? input.value.trim() || null : 'ok');
@@ -35,8 +36,8 @@ function open(o: DialogOpts): Promise<string | null> {
       { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && done(null) },
       h(
         'form',
-        { class: 'modal', role: 'dialog', 'aria-label': o.title, onsubmit: (e: Event) => (e.preventDefault(), ok()) },
-        h('h3', {}, o.title),
+        { class: 'modal', role: o.danger ? 'alertdialog' : 'dialog', 'aria-labelledby': 'modal-title', onsubmit: (e: Event) => (e.preventDefault(), ok()) },
+        h('h3', { id: 'modal-title' }, o.title),
         o.message ? h('p', { class: 'hint' }, o.message) : null,
         input,
         h(
@@ -49,10 +50,8 @@ function open(o: DialogOpts): Promise<string | null> {
     );
     document.body.append(el);
     window.addEventListener('keydown', onKey, true);
-    if (input) {
-      input.focus();
-      input.select();
-    } else (el.querySelector('button[type="submit"]') as HTMLButtonElement).focus();
+    const release = trapFocus(el.querySelector('.modal')!, { initial: input ?? el.querySelector<HTMLElement>('button[type="submit"]') });
+    input?.select();
   });
 }
 
@@ -81,28 +80,37 @@ export function progressDialog(title: string, onCancel: () => void): ProgressDia
       'div',
       { class: 'modal', role: 'dialog', 'aria-label': title },
       h('h3', {}, title),
-      h('div', { class: 'bar' }, bar),
-      label,
+      h('div', { class: 'bar', role: 'progressbar', 'aria-label': title, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, bar),
+      h('div', { 'aria-live': 'polite' }, label),
       h('button', { class: 'btn ghost', onclick: onCancel }, t('Cancel')),
     ),
   );
   document.body.append(el);
+  const release = trapFocus(el.querySelector('.modal')!, { onEscape: onCancel });
   return {
     progress: (d, total) => {
       bar.style.width = `${(d / total) * 100}%`;
+      bar.parentElement!.setAttribute('aria-valuenow', String(Math.round((d / total) * 100)));
       label.textContent = `${d} / ${total}`;
     },
     label: (text) => (label.textContent = text),
-    close: () => el.remove(),
+    close: () => {
+      el.remove();
+      release();
+    },
   };
 }
 
 /** Shows a read-only value (e.g. a share link) with a Copy button. */
 export function showCopyDialog(title: string, value: string, message?: string): void {
-  const input = h('input', { type: 'text', class: 'text-input', value, readOnly: true });
+  const input = h('input', { type: 'text', class: 'text-input', value, readOnly: true, 'aria-label': title });
+  const close = () => {
+    el.remove();
+    release();
+  };
   const el = h(
     'div',
-    { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && el.remove() },
+    { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && close() },
     h(
       'div',
       { class: 'modal', role: 'dialog', 'aria-label': title },
@@ -112,7 +120,7 @@ export function showCopyDialog(title: string, value: string, message?: string): 
       h(
         'div',
         { class: 'btn-row' },
-        h('button', { class: 'btn ghost', onclick: () => el.remove() }, t('Close')),
+        h('button', { class: 'btn ghost', onclick: close }, t('Close')),
         h('button', {
           class: 'btn accent',
           onclick: async () => {
@@ -122,21 +130,26 @@ export function showCopyDialog(title: string, value: string, message?: string): 
             } catch {
               document.execCommand('copy');
             }
-            el.remove();
+            close();
           },
         }, t('Copy')),
       ),
     ),
   );
   document.body.append(el);
+  const release = trapFocus(el.querySelector('.modal')!, { onEscape: close, initial: input });
   input.select();
 }
 
 /** "Your file is ready" with a Share button, for when the original tap has expired. */
 export function shareDialog(file: File): void {
+  const close = () => {
+    el.remove();
+    release();
+  };
   const el = h(
     'div',
-    { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && el.remove() },
+    { class: 'modal-backdrop', onmousedown: (e: Event) => e.target === el && close() },
     h(
       'div',
       { class: 'modal', role: 'dialog', 'aria-label': t('Ready to share') },
@@ -154,13 +167,13 @@ export function shareDialog(file: File): void {
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 10_000);
-            el.remove();
+            close();
           },
         }, t('Download')),
         h('button', {
           class: 'btn accent',
           onclick: async () => {
-            el.remove();
+            close();
             try {
               await navigator.share({ files: [file], title: 'Backbrush' });
             } catch {
@@ -172,4 +185,5 @@ export function shareDialog(file: File): void {
     ),
   );
   document.body.append(el);
+  const release = trapFocus(el.querySelector('.modal')!, { onEscape: close, initial: el.querySelector<HTMLElement>('.btn.accent') });
 }

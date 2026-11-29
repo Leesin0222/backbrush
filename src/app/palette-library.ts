@@ -1,6 +1,6 @@
 import { BUILTIN_PALETTES, gradientPalette, lospecSlug, parsePalette } from '../engine/palette';
 import type { App } from './app';
-import { h } from './dom';
+import { arrowNav, h, trapFocus } from './dom';
 import { t } from './i18n';
 
 /**
@@ -16,7 +16,11 @@ export class PaletteLibrary {
     this.el?.remove();
     this.el = null;
     window.removeEventListener('keydown', this.onKey, true);
+    this.release?.();
+    this.release = null;
   }
+
+  private release: (() => void) | null = null;
 
   private onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -50,6 +54,7 @@ export class PaletteLibrary {
           'button',
           {
             class: `pal-card${p.colors.join() === current ? ' current' : ''}`,
+            'aria-current': p.colors.join() === current ? 'true' : undefined,
             title: p.name,
             onclick: () => {
               this.apply([...p.colors], p.name);
@@ -120,7 +125,7 @@ export class PaletteLibrary {
           {},
           h('h3', {}, t('Palette library')),
           h('span', { class: 'hint' }, t('Click a palette to use it · Esc to close')),
-          h('button', { class: 'btn icon', title: t('Close'), onclick: () => this.close() }, '×'),
+          h('button', { class: 'btn icon', title: t('Close'), 'aria-label': t('Close'), onclick: () => this.close() }, '×'),
         ),
         h(
           'div',
@@ -162,5 +167,8 @@ export class PaletteLibrary {
     );
     document.getElementById('workspace')!.append(this.el);
     window.addEventListener('keydown', this.onKey, true);
+    const panel = this.el.querySelector<HTMLElement>('.gallery-panel')!;
+    arrowNav(grid, '.pal-card');
+    this.release = trapFocus(panel, { initial: grid.querySelector<HTMLElement>('.pal-card.current') ?? grid.querySelector<HTMLElement>('.pal-card') });
   }
 }

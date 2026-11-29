@@ -229,6 +229,18 @@ export class Viewer {
 
   private bindInput(): void {
     const c = this.canvas;
+    c.tabIndex = 0;
+    c.setAttribute('role', 'img');
+    c.addEventListener('keydown', (e) => {
+      const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+      if (!d || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 160 : 40;
+      this.ox += d[0] * step;
+      this.oy += d[1] * step;
+      this.fitted = false;
+      this.requestDraw();
+    });
     c.addEventListener(
       'wheel',
       (e) => {

@@ -100,8 +100,9 @@ export function selectRow(
   value: string,
   options: { value: string; label: string; group?: string; disabled?: boolean }[],
   onChange: (v: string) => void,
+  ariaLabel?: string,
 ): HTMLElement {
-  const sel = h('select', { onchange: () => onChange(sel.value) });
+  const sel = h('select', { onchange: () => onChange(sel.value), 'aria-label': ariaLabel });
   const groups = new Map<string, HTMLOptGroupElement>();
   for (const o of options) {
     const opt = h('option', { value: o.value, disabled: o.disabled }, t(o.label) + (o.disabled ? ` (${t('not supported here')})` : ''));
@@ -154,9 +155,12 @@ export function segmented(value: string, options: [string, string][], onChange: 
       h('button', {
         type: 'button',
         class: v === value ? 'on' : '',
+        'aria-pressed': String(v === value),
         onclick: () => {
-          wrap.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
-          wrap.querySelector(`[data-v="${v}"]`)?.classList.add('on');
+          wrap.querySelectorAll('button').forEach((b) => {
+            b.classList.toggle('on', b.dataset.v === v);
+            b.setAttribute('aria-pressed', String(b.dataset.v === v));
+          });
           onChange(v);
         },
         'data-v': v,

@@ -58,6 +58,7 @@ export class Quantizer {
   readonly spacingLinear: number;
   private readonly lab: Float32Array;
   private readonly cache: Int16Array;
+  private linCache: Int16Array | null = null;
 
   constructor(colors: RGB[], mode: DistanceMode = 'rgb') {
     if (colors.length === 0) colors = [[0, 0, 0], [255, 255, 255]];
@@ -120,6 +121,39 @@ export class Quantizer {
     const idx = this.nearestExact((qr << 2) + 2, (qg << 2) + 2, (qb << 2) + 2);
     this.cache[key] = idx;
     return idx;
+  }
+
+  /**
+   * Nearest entry for a colour given in linear light (0..1 per channel), by linear
+   * RGB distance. Memoised on a square-root grid (64 steps per channel), which keeps
+   * dark tones as finely resolved as the sRGB cache does. Mirrored in the GPU shader.
+   */
+  nearestLin(r: number, g: number, b: number): number {
+    const cache = (this.linCache ??= new Int16Array(1 << 18).fill(-1));
+    const kr = r <= 0 ? 0 : r >= 1 ? 63 : (Math.sqrt(r) * 63 + 0.5) | 0;
+    const kg = g <= 0 ? 0 : g >= 1 ? 63 : (Math.sqrt(g) * 63 + 0.5) | 0;
+    const kb = b <= 0 ? 0 : b >= 1 ? 63 : (Math.sqrt(b) * 63 + 0.5) | 0;
+    const key = (kr << 12) | (kg << 6) | kb;
+    const hit = cache[key];
+    if (hit >= 0) return hit;
+    const cr = ((kr * kr) / 3969) * 255;
+    const cg = ((kg * kg) / 3969) * 255;
+    const cb = ((kb * kb) / 3969) * 255;
+    const p = this.lin;
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < this.n; i++) {
+      const dr = cr - p[i * 3];
+      const dg = cg - p[i * 3 + 1];
+      const db = cb - p[i * 3 + 2];
+      const d = dr * dr + dg * dg + db * db;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    cache[key] = best;
+    return best;
   }
 
   nearestExact(r: number, g: number, b: number): number {

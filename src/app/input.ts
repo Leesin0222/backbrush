@@ -49,11 +49,15 @@ export function bindInput(app: App): void {
     const tag = target.tagName;
     if (tag === 'INPUT' && !['range', 'checkbox'].includes((target as HTMLInputElement).type)) return;
     if (tag === 'SELECT' || tag === 'TEXTAREA' || target.isContentEditable) return;
-    if (document.querySelector('.modal-backdrop')) return;
+    if (document.querySelector('.modal-backdrop, [aria-modal="true"]')) return;
+    // Space and Enter belong to the focused button or disclosure
+    if ((e.key === ' ' || e.key === 'Enter') && (tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'A')) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (mod) {
-      if (key === 'z') e.shiftKey ? app.store.redo() : app.store.undo();
+      // while painting a mask, undo applies to mask strokes
+      if (key === 'z' && app.mask.painting) e.shiftKey ? app.mask.redo() : app.mask.undo();
+      else if (key === 'z') e.shiftKey ? app.store.redo() : app.store.undo();
       else if (key === 'y') app.store.redo();
       else if (key === 'o') void app.openFile();
       else if (key === 's') void app.project.save();
@@ -97,6 +101,9 @@ export function bindInput(app: App): void {
         break;
       case 'm':
         app.mask.setPainting(!app.mask.painting);
+        break;
+      case 'k':
+        app.curves.toggle();
         break;
       case 'i':
       case 'o':

@@ -99,6 +99,21 @@ int nearest(vec3 c) {
   return best;
 }
 
+// Linear-light lookup, binned on a square-root grid exactly like Quantizer.nearestLin.
+int nearestLin(vec3 l) {
+  vec3 k = floor(sqrt(clamp(l, 0.0, 1.0)) * 63.0 + 0.5);
+  vec3 c = k * k / 3969.0 * 255.0;
+  int best = 0;
+  float bestD = 1e30;
+  for (int i = 0; i < 256; i++) {
+    if (i >= uN) break;
+    vec3 d = c - texelFetch(uPal, ivec2(i, 1), 0).rgb;
+    float dist = dot(d, d);
+    if (dist < bestD) { bestD = dist; best = i; }
+  }
+  return best;
+}
+
 float fract1(float v) { return v - floor(v); }
 float stripe(float v) { return 1.0 - 2.0 * abs(fract1(v) - 0.5); }
 
@@ -188,7 +203,7 @@ void main() {
     idx = int(texelFetch(uPal, ivec2(k, 3), 0).r);
   } else if (uLinear == 1) {
     float off = uSpacingLin * (0.5 - t + uBias) / 255.0;
-    idx = nearest(vec3(fromLin(toLin(c.r) + off), fromLin(toLin(c.g) + off), fromLin(toLin(c.b) + off)));
+    idx = nearestLin(vec3(toLin(c.r), toLin(c.g), toLin(c.b)) + off);
   } else {
     idx = nearest(c + uSpacing * (0.5 - t + uBias));
   }

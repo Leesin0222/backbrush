@@ -17,6 +17,7 @@ import {
 } from './exporter';
 import { t } from './i18n';
 import { grabFile } from './source';
+import { FrameReader } from './video-reader';
 
 /** All export flows: stills, animations (GIF/MP4/WebM), clipboard and batch. */
 export class ExportController {
@@ -98,12 +99,20 @@ export class ExportController {
     const ctrl = new AbortController();
     const dialog = progressDialog(t('Rendering {fmt}…', { fmt: fmt.label.split(' ')[0] }), () => ctrl.abort());
     const kind = app.source.kind;
-    // Video frames need sequential seeks, but rendering fans out across the worker pool.
+    // Video files are decoded frame-exactly with WebCodecs when possible; otherwise the
+    // <video> element is seeked frame by frame. Either way rendering fans out across workers.
+    const reader = kind === 'video' && app.source.file ? await FrameReader.open(app.source.file) : null;
+    const decoded = reader?.at(Array.from({ length: count }, (_, i) => start + i / fps));
     const frames = orderedFrames(
       count,
       app.renderer.parallelism + 1,
       async (i) => {
         const time = start + i / fps;
+        if (decoded) {
+          const r = await decoded.next();
+          if (r.done) throw new Error(t('The video ended early'));
+          return app.jobFor(app.source.grabFrom(r.value, app.s.pixelSize, app.ui.maxSize), time);
+        }
         if (kind === 'video') await app.source.seek(time);
         else if (kind === 'camera') await new Promise((r) => setTimeout(r, 1000 / fps));
         const job = app.job(time);
@@ -144,6 +153,7 @@ export class ExportController {
       }
       return null;
     } finally {
+      await decoded?.return(undefined);
       dialog.close();
       app.exporting = false;
       await app.seek(resumeTime);
@@ -156,6 +166,24 @@ export class ExportController {
     if (!r) return;
     download(r.blob, r.name);
     toast(r.message);
+  }
+
+  /**
+   * Mean brightness (0..255) of the decoded frame at each time. A diagnostic used by
+   * the end-to-end tests to check frame accuracy; null when WebCodecs can't decode it.
+   */
+  async probeFrames(times: number[]): Promise<number[] | null> {
+    const file = this.app.source.file;
+    const reader = file && this.app.source.kind === 'video' ? await FrameReader.open(file) : null;
+    if (!reader) return null;
+    const out: number[] = [];
+    for await (const frame of reader.at(times)) {
+      const g = this.app.source.grabFrom(frame, 4, 64);
+      let sum = 0;
+      for (let i = 0; i < g.data.length; i += 4) sum += g.data[i];
+      out.push(sum / (g.data.length / 4));
+    }
+    return out;
   }
 
   /** True when the browser can hand files to the OS share sheet (mostly phones). */

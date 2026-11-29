@@ -1,5 +1,5 @@
 import type { App } from './app';
-import { h } from './dom';
+import { arrowNav, h, trapFocus } from './dom';
 import { t } from './i18n';
 import { BUILTIN_PRESETS, type Preset } from './presets';
 
@@ -32,7 +32,11 @@ export class PresetGallery {
     this.el?.remove();
     this.el = null;
     window.removeEventListener('keydown', this.onKey, true);
+    this.release?.();
+    this.release = null;
   }
+
+  private release: (() => void) | null = null;
 
   private onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape' || e.key === 'p') {
@@ -58,6 +62,7 @@ export class PresetGallery {
         'button',
         {
           class: `tile${p.id === app.ui.presetId ? ' current' : ''}`,
+          'aria-current': p.id === app.ui.presetId ? 'true' : undefined,
           title: p.name,
           onclick: () => {
             app.presets.apply(p.id);
@@ -91,6 +96,9 @@ export class PresetGallery {
     );
     document.getElementById('workspace')!.append(this.el);
     window.addEventListener('keydown', this.onKey, true);
+    const panel = this.el.querySelector<HTMLElement>('.gallery-panel')!;
+    arrowNav(panel, '.tile');
+    this.release = trapFocus(panel, { initial: panel.querySelector<HTMLElement>('.tile.current') ?? panel.querySelector<HTMLElement>('.tile') });
     void this.render(tiles, fitW, fitH, this.token);
   }
 

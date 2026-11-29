@@ -2,6 +2,7 @@
 import { setGlyphRasterizer } from '../engine/ascii';
 import { renderFrame, type RenderInput } from '../engine/pipeline';
 import { gpuAvailable, gpuDither, gpuEligible } from './gpu';
+import { gpuEffects } from './gpu-effects';
 
 export interface WorkerRequest extends RenderInput {
   id: number;
@@ -54,8 +55,15 @@ ctx.onmessage = (e: MessageEvent<WorkerRequest | { type: 'probe' }>) => {
             return r;
           }
         : undefined;
-    const out = renderFrame(req, accel);
-    const res: WorkerResponse = { id: req.id, ok: true, width: out.width, height: out.height, data: out.data, ms: performance.now() - t0, gpu: usedGpu };
+    let fxOnGpu = false;
+    const fxAccel = req.preferGpu
+      ? (...args: Parameters<typeof gpuEffects>) => {
+          fxOnGpu = gpuEffects(...args);
+          return fxOnGpu;
+        }
+      : undefined;
+    const out = renderFrame(req, accel, fxAccel);
+    const res: WorkerResponse = { id: req.id, ok: true, width: out.width, height: out.height, data: out.data, ms: performance.now() - t0, gpu: usedGpu || fxOnGpu };
     ctx.postMessage(res, [out.data.buffer]);
   } catch (err) {
     const res: WorkerResponse = { id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) };

@@ -63,9 +63,10 @@ let toastTimer = 0;
 export function toast(msg: string, kind: 'info' | 'error' = 'info'): void {
   let el = document.getElementById('toast');
   if (!el) {
-    el = h('div', { id: 'toast' });
+    el = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
     document.body.append(el);
   }
+  el.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
   el.textContent = msg;
   el.className = `show ${kind}`;
   clearTimeout(toastTimer);
@@ -74,4 +75,139 @@ export function toast(msg: string, kind: 'info' | 'error' = 'info'): void {
 
 export function baseName(name: string): string {
   return name.replace(/\.[^.]+$/, '') || 'backbrush';
+}
+
+export type MenuItem = { label: string; run: () => void; danger?: boolean } | null;
+
+let closeOpenMenu: (() => void) | null = null;
+
+/**
+ * Pop-up menu under `anchor`. Arrow keys, Home and End move between items,
+ * Esc closes it and returns focus to the anchor.
+ */
+export function popupMenu(anchor: HTMLElement, items: MenuItem[], label: string): void {
+  if (closeOpenMenu) {
+    closeOpenMenu();
+    return;
+  }
+  const buttons = items
+    .filter((i): i is NonNullable<MenuItem> => !!i)
+    .map((i) =>
+      h('button', {
+        class: `menu-item${i.danger ? ' danger' : ''}`,
+        role: 'menuitem',
+        tabindex: '-1',
+        onclick: () => {
+          close(false);
+          i.run();
+        },
+      }, i.label),
+    );
+  const menu = h('div', { class: 'menu', role: 'menu', 'aria-label': label }, ...buttons);
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${Math.round(r.bottom + 4)}px`;
+  menu.style.right = `${Math.max(4, Math.round(window.innerWidth - r.right))}px`;
+  const focusAt = (i: number) => buttons[(i + buttons.length) % buttons.length]?.focus();
+  const onKey = (e: KeyboardEvent) => {
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') focusAt(at + 1);
+    else if (e.key === 'ArrowUp') focusAt(at - 1);
+    else if (e.key === 'Home') focusAt(0);
+    else if (e.key === 'End') focusAt(buttons.length - 1);
+    else if (e.key === 'Escape') close(true);
+    else if (e.key === 'Tab') close(false);
+    else return;
+    if (e.key !== 'Tab') e.preventDefault();
+    e.stopPropagation();
+  };
+  const onOutside = (e: PointerEvent) => {
+    if (!menu.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(false);
+  };
+  function close(refocus: boolean): void {
+    menu.remove();
+    document.removeEventListener('pointerdown', onOutside, true);
+    anchor.setAttribute('aria-expanded', 'false');
+    closeOpenMenu = null;
+    if (refocus) anchor.focus();
+  }
+  menu.addEventListener('keydown', onKey);
+  document.addEventListener('pointerdown', onOutside, true);
+  anchor.setAttribute('aria-expanded', 'true');
+  closeOpenMenu = () => close(false);
+  document.body.append(menu);
+  focusAt(0);
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keeps keyboard focus inside a modal panel until the returned function is called,
+ * which also puts focus back where it was before the panel opened.
+ */
+export function trapFocus(panel: HTMLElement, o: { onEscape?: () => void; initial?: HTMLElement | null } = {}): () => void {
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  panel.setAttribute('aria-modal', 'true');
+  if (!panel.hasAttribute('tabindex')) panel.tabIndex = -1;
+  const items = () => [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && o.onEscape) {
+      e.preventDefault();
+      e.stopPropagation();
+      o.onEscape();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    // move focus ourselves: Safari skips buttons on Tab by default, which would
+    // otherwise send focus out of a dialog made of buttons
+    e.preventDefault();
+    const list = items();
+    if (!list.length) return;
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const next = at < 0 ? (e.shiftKey ? list.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + list.length) % list.length;
+    list[next].focus();
+  };
+  // focus that lands outside (e.g. a click on the page behind) is pulled back in
+  const onFocusIn = (e: FocusEvent) => {
+    if (panel.isConnected && !panel.contains(e.target as Node)) (items()[0] ?? panel).focus({ preventScroll: true });
+  };
+  panel.addEventListener('keydown', onKey);
+  document.addEventListener('focusin', onFocusIn);
+  (o.initial ?? items()[0] ?? panel).focus({ preventScroll: true });
+  return () => {
+    panel.removeEventListener('keydown', onKey);
+    document.removeEventListener('focusin', onFocusIn);
+    if (before?.isConnected) before.focus({ preventScroll: true });
+  };
+}
+
+/** Arrow keys move focus to the nearest item in that direction (for tile grids). */
+export function arrowNav(root: HTMLElement, selector: string): void {
+  root.addEventListener('keydown', (e) => {
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const from = document.activeElement as HTMLElement | null;
+    if (!dir || !from?.matches(selector) || !root.contains(from)) return;
+    const a = from.getBoundingClientRect();
+    const ax = a.left + a.width / 2;
+    const ay = a.top + a.height / 2;
+    let best: HTMLElement | null = null;
+    let bestScore = Infinity;
+    for (const el of root.querySelectorAll<HTMLElement>(selector)) {
+      if (el === from) continue;
+      const b = el.getBoundingClientRect();
+      const dx = b.left + b.width / 2 - ax;
+      const dy = b.top + b.height / 2 - ay;
+      const along = dx * dir[0] + dy * dir[1];
+      if (along <= 1) continue;
+      const across = Math.abs(dx * dir[1]) + Math.abs(dy * dir[0]);
+      const score = along + across * 3;
+      if (score < bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    if (!best) return;
+    e.preventDefault();
+    best.focus();
+    best.scrollIntoView({ block: 'nearest' });
+  });
 }
