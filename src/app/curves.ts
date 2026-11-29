@@ -1,8 +1,8 @@
-import { BRAND } from '../brand/mascot';
 import { evaluate, pathLabel, pathRange, upsertKey, type Keyframe } from '../engine/keyframes';
 import type { App } from './app';
 import { clear, h } from './dom';
 import { t } from './i18n';
+import { cssVar, onThemeChange } from './theme';
 
 const HIT = 7;
 
@@ -16,7 +16,9 @@ export class CurveEditor {
   private host = document.getElementById('curves')!;
   private lanes: { path: string; canvas: HTMLCanvasElement }[] = [];
 
-  constructor(private app: App) {}
+  constructor(private app: App) {
+    onThemeChange(() => this.draw());
+  }
 
   toggle(force?: boolean): void {
     this.open = force ?? !this.open;
@@ -60,6 +62,9 @@ export class CurveEditor {
     if (!this.open) return;
     const dur = this.app.duration || 1;
     const now = this.app.currentFrameTime().time;
+    const key = cssVar('--key');
+    const text = cssVar('--text');
+    const grid = cssVar('--line');
     for (const { path, canvas } of this.lanes) {
       const keys = this.app.s.keyframes[path];
       if (!keys) continue;
@@ -76,7 +81,7 @@ export class CurveEditor {
       const x = (time: number) => (time / dur) * (w - 2 * HIT) + HIT;
       const y = (v: number) => hgt - 6 - ((v - lo) / (hi - lo || 1)) * (hgt - 12);
       // grid
-      g.strokeStyle = 'rgba(255,255,255,0.06)';
+      g.strokeStyle = grid;
       g.beginPath();
       for (let k = 0; k <= 4; k++) {
         const gx = Math.round(x((dur * k) / 4)) + 0.5;
@@ -85,7 +90,7 @@ export class CurveEditor {
       }
       g.stroke();
       // curve
-      g.strokeStyle = BRAND.pink;
+      g.strokeStyle = key;
       g.lineWidth = 1.5;
       g.beginPath();
       for (let px = HIT; px <= w - HIT; px++) {
@@ -96,7 +101,7 @@ export class CurveEditor {
       g.stroke();
       // keys
       for (const k of keys) {
-        g.fillStyle = BRAND.pink;
+        g.fillStyle = key;
         g.save();
         g.translate(x(k.t), y(k.v));
         g.rotate(Math.PI / 4);
@@ -104,7 +109,7 @@ export class CurveEditor {
         g.restore();
       }
       // playhead
-      g.strokeStyle = 'rgba(241,237,227,0.9)';
+      g.strokeStyle = text;
       g.lineWidth = 1;
       g.beginPath();
       const px = Math.round(x(now)) + 0.5;

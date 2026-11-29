@@ -99,27 +99,27 @@ ASCII, 직접 입력한 문자, 문장을 이어 쓰는 텍스트 초상화 모�
 <td valign="top">
 
 **내보내기**\
-PNG, JPG, WebP, GIF, MP4, WebM, SVG를 지원합니다.<br>SVG는 가장 어두운 색만 따로 내보내 플로터나 자수기에 쓸 수 있습니다.
+PNG, JPG, WebP, SVG, GIF, APNG, 움직이는 WebP, MP4, WebM, 스프라이트 시트를 지원합니다.<br>리소그래프나 실크스크린 인쇄용으로 잉크마다 판을 나눠 내보낼 수 있고, 팔레트는 .hex, .gpl, .ase로 저장합니다.
 
 </td>
 <td valign="top">
 
 **성능**\
-미리보기는 디더와 이펙트 모두 WebGL2로, 내보내기는 여러 워커에서 병렬로 처리합니다.<br>4K 오더드 디더 미리보기는 약 30ms가 걸립니다.
+미리보기는 디더와 이펙트 모두 WebGL2로 처리합니다. 4K 오더드 디더 미리보기는 약 30ms가 걸립니다.<br>내보내기는 여러 워커에서 병렬로 처리하고, GPU 결과가 CPU와 픽셀 단위로 같을 때만 GPU를 씁니다.
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-**공유, 저장**\
-설정을 링크로 공유합니다. 링크에 이미지는 포함되지 않습니다.<br>프로젝트 파일에는 원본, 마스크, 키프레임이 함께 저장됩니다.
+**비교, 공유, 저장**\
+원본뿐 아니라 다른 프리셋이나 고정해 둔 룩을 나란히 놓고 비교합니다. 설정은 링크로 공유하며, 링크에 이미지는 포함되지 않습니다.<br>프로젝트 파일에는 원본, 마스크, 키프레임이 함께 저장됩니다.
 
 </td>
 <td valign="top">
 
 **지원 환경**\
-Chrome, Safari, Firefox에서 자동으로 테스트합니다. 오프라인에서도 동작하며 앱으로 설치할 수 있습니다.<br>휴대폰에서는 설정 패널이 아래에서 올라오는 시트로 바뀝니다. 키보드와 스크린 리더로도 쓸 수 있도록 접근성 검사를 테스트에 포함했습니다.
+Chrome, Safari, Firefox에서 자동으로 테스트합니다. 오프라인에서도 동작하며 앱으로 설치할 수 있습니다.<br>다크와 라이트 테마는 시스템 설정을 따르고 직접 바꿀 수도 있습니다. 휴대폰에서는 설정 패널이 아래에서 올라오는 시트로 바뀌고, 키보드와 스크린 리더로도 쓸 수 있습니다.
 
 </td>
 </tr>
@@ -151,7 +151,7 @@ Chrome, Safari, Firefox에서 자동으로 테스트합니다. 오프라인에�
 | `Space` | 재생, 일시정지 |
 | `G` | 알고리즘 갤러리 |
 | `P` | 프리셋 갤러리 |
-| `B` | 원본과 결과 비교 |
+| `B` | 비교 (왼쪽에 원본, 프리셋, 고정한 룩) |
 | `M` | 마스크 칠하기 |
 | `K` | 키프레임 커브 편집기 |
 | `R` | 무작위 룩 |
@@ -175,11 +175,14 @@ npm run dev        # http://localhost:5173
 npm test           # 유닛 테스트, 번역 누락 검사
 npm run e2e        # Chrome, Firefox, WebKit E2E 테스트
 npm run build      # 타입 검사 후 빌드
+npm run size       # 빌드 크기 예산 검사
+npm run lighthouse # 접근성, 성능, SEO 점수 검사 (빌드 후)
 ```
 
 TypeScript와 Vite로 작성했으며 UI 프레임워크는 사용하지 않습니다.
 디더 엔진은 DOM에 의존하지 않으므로 워커와 테스트에서 같은 코드로 실행됩니다.
 서비스 워커는 빌드할 때 생성되며 오프라인 실행을 담당합니다.
+CI는 테스트와 함께 빌드 크기 예산(`size-budget.json`)과 Lighthouse 점수를 확인합니다.
 `main`에 머지하면 테스트를 거쳐 GitHub Pages에 배포됩니다.
 
 <details>
@@ -200,6 +203,8 @@ src/
     demux.ts           MP4, WebM 디먹서 (WebCodecs 디코딩용)
     pipeline.ts        키프레임 → 보정 → 디더 → 마스크 → 이펙트 → 알파
     svg.ts / gif.ts    벡터 내보내기, 프레임 차분 GIF
+    apng.ts, webp-anim.ts, spritesheet.ts, plates.ts, palette-files.ts
+                       APNG, 움직이는 WebP, 스프라이트 시트, 인쇄용 판, 팔레트 파일
   worker/            렌더 워커, WebGL2 디더와 이펙트
   app/               UI
     app.ts             상태, 소스, 재생, 미리보기 루프
@@ -207,6 +212,9 @@ src/
     export-controller.ts, presets-controller.ts, project.ts,
     keyframes-ui.ts, curves.ts, mask.ts, palette-library.ts, chrome.ts,
     sheet.ts, video-reader.ts, input.ts
+    intro.ts, tour.ts  첫 방문 소개 화면과 사용법 안내
+    theme.ts           다크, 라이트 테마
+  brand/             바이어 그림과 브랜드 컬러
     i18n.ts            한국어와 영어
 tests/               유닛 테스트 (vitest)
 e2e/                 E2E 테스트 (Playwright)
@@ -223,14 +231,15 @@ scripts/             샘플 장면, 링크 미리보기 카드, README 이미지
 <br>
 
 마스코트는 분홍색 고슴도치 바이어(Bayer)입니다. 고슴도치의 등이 솔처럼 생겨서 Backbrush라는 이름과 이어지고, 이름은 디더링의 Bayer 행렬에서 따왔습니다.
-빈 화면, 로딩, 내보내기 완료, 오프라인 상태에 각각 다른 포즈로 나옵니다.
+빈 화면, 로딩, 내보내기 완료, 오프라인 상태에 각각 다른 포즈로 나오고, 가만히 있을 때는 숨을 쉬며 가끔 눈을 깜빡입니다.
+처음 방문하면 소개 화면과 3단계 사용법 안내를 보여 주고, 로고를 누르면 소개 화면을 다시 볼 수 있습니다.
 
 <img src="docs/brand.png" alt="바이어의 포즈, 브랜드 컬러, 워드마크, 앱 아이콘을 모은 브랜드 보드" width="100%">
 
 | 색 | 값 | 쓰임 |
 | --- | --- | --- |
 | Ink | `#0E0E10` | 배경 |
-| Paper | `#F1EDE3` | 메인 컬러, 버튼과 선택 상태 |
+| Paper | `#F1EDE3` | 메인 컬러, 버튼과 선택 상태 (라이트 테마에서는 배경) |
 | Riso Pink | `#FF4F9A` | 바이어, 키프레임과 강조 |
 | Cream | `#FFF4DC` | 바이어의 얼굴과 배 |
 

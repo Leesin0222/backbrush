@@ -7,7 +7,8 @@ import { EASES, pathLabel, type Ease } from '../engine/keyframes';
 import type { ParamDef, ParamValue, Params } from '../engine/params';
 import type { App } from './app';
 import { paramControl, rangeRow, segmented, selectRow, toggleRow } from './controls';
-import { baseName, download, h, pickFiles, toast } from './dom';
+import { paletteAse, paletteGpl } from '../engine/palette-files';
+import { baseName, download, h, pickFiles, popupMenu, toast } from './dom';
 import { FORMATS } from './exporter';
 import { t } from './i18n';
 import { fx } from './presets';
@@ -289,8 +290,21 @@ function paletteSection(app: App): HTMLElement[] {
       }, t('Import')),
       h('button', {
         class: 'btn small',
-        onclick: () => download(new Blob([paletteToHexFile(p.colors)], { type: 'text/plain' }), `${baseName(p.name || 'palette')}.hex`),
-      }, t('Save .hex')),
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+        onclick: (e: Event) => {
+          const file = baseName(p.name || 'palette');
+          popupMenu(
+            e.currentTarget as HTMLElement,
+            [
+              { label: t('Lospec / plain list (.hex)'), run: () => download(new Blob([paletteToHexFile(p.colors)], { type: 'text/plain' }), `${file}.hex`) },
+              { label: t('GIMP, Krita, Inkscape (.gpl)'), run: () => download(new Blob([paletteGpl(p.colors, p.name || 'Backbrush')], { type: 'text/plain' }), `${file}.gpl`) },
+              { label: t('Adobe swatches (.ase)'), run: () => download(new Blob([paletteAse(p.colors, p.name || 'Backbrush') as BlobPart], { type: 'application/octet-stream' }), `${file}.ase`) },
+            ],
+            t('Save palette'),
+          );
+        },
+      }, t('Save…')),
     ),
     h(
       'div',
@@ -597,8 +611,17 @@ function exportSection(app: App): HTMLElement[] {
   const proc = app.source.processSize(app.s.pixelSize, app.ui.maxSize);
   const scale = app.exports.scale();
   const isVideo = o.format === 'mp4' || o.format === 'webm';
+  const platesFit = app.s.dither.algorithm !== 'cmyk' && app.s.dither.algorithm !== 'ascii';
+  const short = fmt.label.replace(/ \(.*\)$/, '');
   return compact([
-    selectRow('Format', o.format, FORMATS.map((f) => ({ value: f.value, label: f.label, disabled: (f.value === 'mp4' || f.value === 'webm') && !app.videoFormats[f.value] })), (v) => {
+    selectRow('Format', o.format, FORMATS.map((f) => ({
+      value: f.value,
+      label: f.label,
+      disabled:
+        ((f.value === 'mp4' || f.value === 'webm') && !app.videoFormats[f.value]) ||
+        (f.value === 'webpanim' && !app.webpAnim) ||
+        (f.value === 'plates' && !platesFit),
+    })), (v) => {
       o.format = v as typeof o.format;
       app.refresh(true);
     }),
@@ -614,6 +637,9 @@ function exportSection(app: App): HTMLElement[] {
     (o.format === 'jpg' || o.format === 'webp') && rangeRow({ label: 'Quality', value: o.quality, min: 0.3, max: 1, step: 0.01, onInput: (v) => (o.quality = v) }),
     o.format === 'svg' && toggleRow('Transparent background', o.svgTransparent, (v) => (o.svgTransparent = v)),
     o.format === 'svg' && toggleRow('Darkest color only (plotter / embroidery)', o.svgDarkestOnly, (v) => (o.svgDarkestOnly = v)),
+    o.format === 'plates' && hint('One black-on-white PNG per ink, in a ZIP with a preview. The lightest colour is the paper, so it gets no plate.'),
+    o.format === 'plates' && !platesFit && hint('CMYK and ASCII mix inks in ways one plate per colour can’t describe. Pick another dither for plates.', 'hint warn'),
+    o.format === 'sheet' && hint('All frames on one PNG, with a JSON file of their positions for game engines.'),
     isVideo && !app.videoFormats[o.format as 'mp4' | 'webm'] && hint('This browser can’t encode this video format. Try GIF, or another browser.', 'hint warn'),
     isVideo && app.source.kind === 'video' && toggleRow('Include source audio', o.audio !== false, (v) => (o.audio = v)),
     ...(fmt.animated && app.source.kind === 'video' ? rangeControls(app) : []),
@@ -627,7 +653,7 @@ function exportSection(app: App): HTMLElement[] {
     h(
       'div',
       { class: 'btn-row' },
-      h('button', { class: 'btn accent', onclick: () => app.exports.exportCurrent() }, t('Export {fmt}', { fmt: fmt.label.split(' ')[0] })),
+      h('button', { class: 'btn accent', onclick: () => app.exports.exportCurrent() }, t('Export {fmt}', { fmt: t(short) })),
       h('button', { class: 'btn', title: t('Copy PNG to clipboard'), onclick: () => app.exports.copyImage() }, t('Copy')),
     ),
     app.exports.canShareFiles() &&

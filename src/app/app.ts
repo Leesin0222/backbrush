@@ -1,11 +1,13 @@
 import { isAnimated, type Settings } from '../engine/settings';
 import { Chrome } from './chrome';
-import { bayer } from './bayer';
+import { bayer, livelyBayer } from './bayer';
 import { CurveEditor } from './curves';
 import { clear, h, pickFiles, toast } from './dom';
 import { ExportController } from './export-controller';
-import { probeVideoFormats, type ExportOptions } from './exporter';
+import { canEncodeLosslessWebp, probeVideoFormats, type ExportOptions } from './exporter';
 import { Gallery } from './gallery';
+import { Intro, onboarded } from './intro';
+import { Tour } from './tour';
 import { t } from './i18n';
 import { bindInput } from './input';
 import { KeyframeController } from './keyframes-ui';
@@ -75,10 +77,14 @@ export class App {
   readonly pwa = new Pwa(this);
   readonly curves = new CurveEditor(this);
   readonly sheet = new BottomSheet();
+  readonly intro = new Intro(this);
+  readonly tour = new Tour(this);
   /** Whether WebGL2 previews are possible on this device. */
   gpuSupported = false;
   /** Video formats this browser can encode (filled in at startup). */
   videoFormats: Record<'mp4' | 'webm', boolean> = { mp4: true, webm: true };
+  /** Lossless WebP encoding (for animated WebP exports). */
+  webpAnim = false;
   exporting = false;
 
   private readonly sidebar = document.getElementById('sidebar')!;
@@ -96,9 +102,10 @@ export class App {
 
   constructor() {
     this.viewer = new Viewer(document.getElementById('stage')!);
-    document.querySelector('#drop .drop-box')!.prepend(bayer('idle', { size: 132, sticker: true }));
+    document.querySelector('#drop .drop-box')!.prepend(livelyBayer({ size: 132, sticker: true }));
     this.busy = h('div', { id: 'busy', class: 'busy', hidden: true }, bayer('ball', { size: 120, sticker: true, className: 'rolling' }), h('span', {}));
-    document.getElementById('stage')!.append(this.busy);
+    this.compareBar = h('div', { id: 'compare-bar', hidden: true });
+    document.getElementById('stage')!.append(this.busy, this.compareBar);
     this.setBusy(t('Loading…'));
     this.mask = new MaskController(this);
     this.viewer.onZoom = (z) => this.chrome.setZoomLabel(z);
@@ -118,6 +125,10 @@ export class App {
     this.localizeStatic();
     bindInput(this);
     this.bindDraftMode();
+    void canEncodeLosslessWebp().then((ok) => {
+      this.webpAnim = ok;
+      this.refresh(true);
+    });
     void probeVideoFormats().then((f) => {
       this.videoFormats = f;
       this.refresh(true);
@@ -126,10 +137,15 @@ export class App {
       this.gpuSupported = ok;
       this.refresh(true);
     });
-    this.presets.applyFromUrl();
+    const sharedLook = this.presets.applyFromUrl();
+    const sharedFile = new URLSearchParams(location.search).has('shared');
+    const installed = window.matchMedia('(display-mode: standalone)').matches;
+    // first visit: the welcome page, unless someone sent a look or a file
+    if (!onboarded() && !sharedLook && !sharedFile && !installed) this.intro.open();
     // a file shared from another app replaces the sample
-    void this.pwa.start().then((shared) => {
-      if (!shared) void this.loadDemo();
+    void this.pwa.start().then(async (shared) => {
+      if (!shared) await this.loadDemo();
+      void this.intro.renderLooks();
     });
     requestAnimationFrame((time) => this.tick(time));
   }
@@ -218,7 +234,7 @@ export class App {
   private syncSource(): void {
     document.getElementById('hint')?.classList.toggle('hidden', this.source.name !== 'backbrush-sample');
     this.viewer.setImageSize(this.source.width, this.source.height);
-    this.viewer.setOriginal(this.source.el as CanvasImageSource);
+    if (!this.compareWith) this.viewer.setOriginal(this.source.el as CanvasImageSource);
     this.ui.time = 0;
     this.ui.range = { start: 0, end: this.source.duration };
     this.lastFrameIndex = -1;
@@ -240,6 +256,68 @@ export class App {
   }
 
   private readonly busy: HTMLElement;
+
+  /** What the left side of the compare split shows: the original, or another look. */
+  compareWith: { label: string; settings: Settings } | null = null;
+  private readonly compareCanvas = document.createElement('canvas');
+  private readonly compareBar: HTMLElement;
+
+  /** Sets the left side of the compare split (null: the original). */
+  setCompareWith(c: { label: string; settings: Settings } | null): void {
+    this.compareWith = c;
+    if (!c) this.viewer.setOriginal(this.source.el as CanvasImageSource);
+    this.viewer.compareLabels = c ? [c.label, t('Current')] : null;
+    this.viewer.requestDraw();
+    this.requestRender();
+  }
+
+  /** Renders the other look for the compare split at its own pixel size. */
+  private async renderCompare(factor: number): Promise<void> {
+    const c = this.compareWith;
+    if (!c || !this.viewer.compare) return;
+    const grab = this.source.grab(c.settings.pixelSize, this.ui.maxSize, factor);
+    if (!grab) return;
+    const res = await this.renderer.render({ ...grab, settings: c.settings, ...this.frameTime() });
+    if (this.compareWith !== c) return;
+    const cv = this.compareCanvas;
+    cv.width = res.width;
+    cv.height = res.height;
+    cv.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(res.data), res.width, res.height), 0, 0);
+    this.viewer.setOriginal(cv);
+    this.viewer.requestDraw();
+  }
+
+  /** Rebuilds the "left side" picker shown over the stage while comparing. */
+  private updateCompareBar(): void {
+    const bar = this.compareBar;
+    bar.hidden = !this.viewer.compare;
+    if (bar.hidden) return;
+    const current = this.compareWith ? (this.compareWith.label === t('Pinned look') ? 'pinned' : `preset:${this.compareWith.label}`) : 'original';
+    const sel = h(
+      'select',
+      {
+        'aria-label': t('Left side'),
+        onchange: () => {
+          const v = sel.value;
+          if (v === 'original') this.setCompareWith(null);
+          else if (v === 'pin') {
+            this.setCompareWith({ label: t('Pinned look'), settings: structuredClone(this.s) });
+            this.updateCompareBar();
+          } else if (v === 'pinned') return;
+          else {
+            const p = [...BUILTIN_PRESETS, ...this.presets.user].find((x) => `preset:${x.name}` === v);
+            if (p) this.setCompareWith({ label: p.name, settings: p.settings });
+          }
+        },
+      },
+      h('option', { value: 'original' }, t('Original')),
+      this.compareWith?.label === t('Pinned look') ? h('option', { value: 'pinned' }, t('Pinned look')) : null,
+      h('option', { value: 'pin' }, t('Pin the current look')),
+      h('optgroup', { label: t('Presets') }, ...[...BUILTIN_PRESETS, ...this.presets.user].map((p) => h('option', { value: `preset:${p.name}` }, p.name))),
+    );
+    sel.value = current;
+    bar.replaceChildren(h('span', {}, t('Left side')), sel);
+  }
 
   /** Shows Bayer rolling over the stage with a message (null hides it). */
   setBusy(text: string | null): void {
@@ -451,6 +529,7 @@ export class App {
         const draft = factor > 1;
         if (!draft) this.lastFullMs = res.ms;
         this.viewer.setOutput(res, draft);
+        if (this.compareWith && this.viewer.compare) await this.renderCompare(factor);
         this.status.textContent = [
           `${res.width}×${res.height}`,
           `${res.ms.toFixed(0)} ms`,
@@ -482,6 +561,8 @@ export class App {
     this.viewer.compare = !this.viewer.compare;
     this.viewer.requestDraw();
     this.chrome.updateToolbar();
+    this.updateCompareBar();
+    if (this.viewer.compare && this.compareWith) this.requestRender();
   }
 
   randomize(): void {

@@ -10,7 +10,7 @@ async function boot(page: Page): Promise<string[]> {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => (localStorage.clear(), localStorage.setItem('backbrush.onboarded', '1')));
   await page.reload();
   // the first render can be slow on CPU-only CI browsers (no WebGL)
   await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/, { timeout: 30_000 });
@@ -128,7 +128,7 @@ test('projects round-trip settings and the source image', async ({ page }) => {
   expect(download.suggestedFilename()).toBe('backbrush-sample.backbrush');
   const path = await download.path();
 
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => (localStorage.clear(), localStorage.setItem('backbrush.onboarded', '1')));
   await page.reload();
   await expect(page.locator('details[data-id="dither"] .algo-picker select')).toHaveValue('floyd-steinberg');
   await openFile(page, path!);

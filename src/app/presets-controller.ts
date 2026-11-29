@@ -20,6 +20,8 @@ export class PresetController {
     if (!p) return;
     this.app.ui.presetId = id;
     this.app.store.replace(structuredClone(p.settings));
+    // the gallery and the welcome page apply presets too: keep the top-bar picker in sync
+    this.app.chrome.buildTopbar();
     toast(t('Preset: {name}', { name: p.name }));
   }
 

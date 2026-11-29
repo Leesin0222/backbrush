@@ -63,6 +63,9 @@ export class Viewer {
     this.original = src;
   }
 
+  /** Labels for the two sides of the compare split (null: original vs dithered). */
+  compareLabels: [string, string] | null = null;
+
   /** `draft` frames are lower resolution; they must not re-trigger fit/zoom snapping. */
   setOutput(f: Frame, draft = false): void {
     if (this.out.width !== f.width || this.out.height !== f.height) {
@@ -231,7 +234,9 @@ export class Viewer {
       ctx.beginPath();
       ctx.rect(x, y, sx - x, h);
       ctx.clip();
-      ctx.imageSmoothingEnabled = true;
+      // another dithered look stays crisp like the output; a photo is smoothed
+      const ow = this.original instanceof HTMLCanvasElement ? this.original.width : 0;
+      ctx.imageSmoothingEnabled = !this.compareLabels || !ow || (w / ow) * dpr < 1;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(this.original, x, y, w, h);
       ctx.restore();
@@ -246,12 +251,15 @@ export class Viewer {
       ctx.textBaseline = 'middle';
       ctx.fillText('⇆', sx, y + h / 2 + 1);
       ctx.textBaseline = 'alphabetic';
+      const [left, right] = this.compareLabels ?? [t('ORIGINAL'), t('DITHERED')];
+      const lw = ctx.measureText(left).width + 18;
+      const rw = ctx.measureText(right).width + 18;
       ctx.fillStyle = 'rgba(0,0,0,.6)';
-      ctx.fillRect(x + 8, y + 8, 74, 20);
-      ctx.fillRect(x + w - 82, y + 8, 74, 20);
+      ctx.fillRect(x + 8, y + 8, lw, 20);
+      ctx.fillRect(x + w - 8 - rw, y + 8, rw, 20);
       ctx.fillStyle = '#fff';
-      ctx.fillText(t('ORIGINAL'), x + 45, y + 22);
-      ctx.fillText(t('DITHERED'), x + w - 45, y + 22);
+      ctx.fillText(left, x + 8 + lw / 2, y + 22);
+      ctx.fillText(right, x + w - 8 - rw / 2, y + 22);
     }
 
     if (this.paint) {
