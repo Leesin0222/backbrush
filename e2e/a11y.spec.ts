@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function boot(page: Page): Promise<void> {
   await page.goto('/');
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => (localStorage.clear(), localStorage.setItem('backbrush.onboarded', '1')));
   await page.reload();
   await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/, { timeout: 30_000 });
 }
@@ -17,13 +17,29 @@ async function serious(page: Page, include?: string): Promise<string[]> {
     .map((v) => `${v.id}: ${v.nodes.slice(0, 4).map((n) => n.target.join(' ')).join(' | ')}`);
 }
 
-test('the main screen has no serious accessibility issues', async ({ page }) => {
-  await boot(page);
-  // open every sidebar section so their controls are checked too
-  for (const d of await page.locator('#sidebar details[data-id]').all()) await d.evaluate((el) => ((el as HTMLDetailsElement).open = true));
-  await page.waitForTimeout(200);
-  expect(await serious(page)).toEqual([]);
-});
+for (const scheme of ['light', 'dark'] as const) {
+  test(`the main screen has no serious accessibility issues (${scheme} theme)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await boot(page);
+    // open every sidebar section so their controls are checked too
+    for (const d of await page.locator('#sidebar details[data-id]').all()) await d.evaluate((el) => ((el as HTMLDetailsElement).open = true));
+    await page.waitForTimeout(200);
+    expect(await serious(page)).toEqual([]);
+  });
+
+  test(`the welcome page and walkthrough are accessible (${scheme} theme)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(page.locator('#intro')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Get started' })).toBeFocused();
+    expect(await serious(page, '#intro')).toEqual([]);
+    await page.getByRole('button', { name: 'Get started' }).click();
+    await expect(page.locator('.tour-card')).toBeVisible();
+    expect(await serious(page, '.tour-card')).toEqual([]);
+  });
+}
 
 test('dialogs and galleries keep focus inside and give it back', async ({ page }) => {
   await boot(page);
@@ -78,7 +94,7 @@ test('the preview, palette and shortcuts work from the keyboard', async ({ page 
 
 test('toasts, overlays and menus keep readable contrast', async ({ page }) => {
   await page.goto('/?debug');
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => (localStorage.clear(), localStorage.setItem('backbrush.onboarded', '1')));
   await page.reload();
   await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/, { timeout: 30_000 });
   const contrast = async (include: string) => {

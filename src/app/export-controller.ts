@@ -5,7 +5,9 @@ import { baseName, download, pickFiles, toast } from './dom';
 import {
   copyToClipboard,
   decodeAudio,
+  encodeFrames,
   encodeGif,
+  encodePlates,
   encodeStill,
   encodeVideo,
   FORMATS,
@@ -17,7 +19,15 @@ import {
 } from './exporter';
 import { t } from './i18n';
 import { grabFile } from './source';
+import type { RenderJob } from './renderer';
 import { FrameReader } from './video-reader';
+
+function sameBytes(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
+  const x = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >> 2);
+  const y = new Uint32Array(b.buffer, b.byteOffset, b.byteLength >> 2);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
 
 /** All export flows: stills, animations (GIF/MP4/WebM), clipboard and batch. */
 export class ExportController {
@@ -53,6 +63,28 @@ export class ExportController {
     return Math.max(1, this.app.source.kind === 'video' ? Math.floor((end - start) * fps) : Math.round((end - start) * fps));
   }
 
+  /** Whether this export's frames come from the GPU (decided on frame 0, rechecked as it goes). */
+  private gpuMode: 'try' | 'on' | 'off' = 'off';
+  /** How the last animated export rendered, for the status line and tests. */
+  lastExportGpu = false;
+
+  /**
+   * GPU renders are used only while they match the CPU renderer exactly: frame 0 and
+   * every 24th frame are rendered both ways, and any difference switches back to the CPU.
+   */
+  private async renderFrame(job: RenderJob, i: number): Promise<Frame> {
+    const r = this.app.renderer;
+    if (this.gpuMode === 'off') return r.render(job);
+    const check = i % 24 === 0;
+    if (this.gpuMode === 'try' && !check) return r.render(job);
+    const [gpu, cpu] = await Promise.all([r.renderGpu(job), check ? r.render(job) : null]);
+    if (!cpu) return gpu;
+    const same = gpu.gpu && gpu.data.length === cpu.data.length && sameBytes(gpu.data, cpu.data);
+    this.gpuMode = same ? 'on' : 'off';
+    this.lastExportGpu = same;
+    return cpu;
+  }
+
   private async renderAt(time: number): Promise<Frame> {
     const job = this.app.job(time);
     if (!job) throw new Error(t('No source loaded'));
@@ -75,13 +107,15 @@ export class ExportController {
     const o = { ...app.ui.exportOpts, scale: this.frameScale(app.ui.exportOpts.format) };
     const fmt = FORMATS.find((f) => f.value === o.format)!;
     const name = baseName(app.source.name);
+    const label = fmt.label.replace(/ \(.*\)$/, '');
     if (!fmt.animated) {
       try {
-        const blob = await encodeStill(await this.renderAt(app.ui.time), o);
+        const frame = await this.renderAt(app.ui.time);
+        const blob = o.format === 'plates' ? await encodePlates(frame, app.s.palette.colors, o.scale) : await encodeStill(frame, o);
         return {
           blob,
-          name: `${name}-dithered.${o.format}`,
-          message: t('Exported {fmt} · {size} KB', { fmt: o.format.toUpperCase(), size: (blob.size / 1024).toFixed(0) }),
+          name: o.format === 'plates' ? `${name}-plates.zip` : `${name}-dithered.${fmt.ext}`,
+          message: t('Exported {fmt} · {size} KB', { fmt: label, size: (blob.size / 1024).toFixed(0) }),
         };
       } catch (e) {
         toast(e instanceof Error ? e.message : t('Export failed'), 'error');
@@ -97,7 +131,7 @@ export class ExportController {
     app.togglePlay(false);
     app.exporting = true;
     const ctrl = new AbortController();
-    const dialog = progressDialog(t('Rendering {fmt}…', { fmt: fmt.label.split(' ')[0] }), () => ctrl.abort());
+    const dialog = progressDialog(t('Rendering {fmt}…', { fmt: label }), () => ctrl.abort());
     const kind = app.source.kind;
     // Video files are decoded frame-exactly with WebCodecs when possible; otherwise the
     // <video> element is seeked frame by frame. Either way rendering fans out across workers.
@@ -120,12 +154,14 @@ export class ExportController {
         return job;
       },
       async (job, i) => {
-        const f = await app.renderer.render(job);
+        const f = await this.renderFrame(job, i);
         if (i % 4 === 0) app.viewer.setOutput(f);
         return f;
       },
       ctrl.signal,
     );
+    this.gpuMode = app.gpuSupported && app.ui.gpu ? 'try' : 'off';
+    this.lastExportGpu = false;
     const stream: FrameStream = { count, fps, frames };
     try {
       let audio: AudioBuffer | null = null;
@@ -136,10 +172,12 @@ export class ExportController {
       }
       const blob = video
         ? await encodeVideo(o.format as VideoFormat, stream, o.scale, dialog.progress, ctrl.signal, audio, start)
-        : await encodeGif(stream, o.scale, dialog.progress, ctrl.signal);
+        : o.format === 'gif'
+          ? await encodeGif(stream, o.scale, dialog.progress, ctrl.signal)
+          : await encodeFrames(o.format as 'apng' | 'webpanim' | 'sheet', stream, o.scale, `${name}-dithered`, dialog.progress, ctrl.signal);
       return {
         blob,
-        name: `${name}-dithered.${o.format}`,
+        name: `${name}-dithered${o.format === 'sheet' ? '-sheet' : ''}.${fmt.ext}`,
         message: t('Exported {n} frames{audio} · {size} MB', {
           n: count,
           audio: audio ? t(' + audio') : '',

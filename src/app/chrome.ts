@@ -1,8 +1,31 @@
 import type { App } from './app';
-import { bayer } from './bayer';
+import { livelyBayer } from './bayer';
 import { clear, h, popupMenu } from './dom';
 import { getLang, setLang, t } from './i18n';
+import { currentTheme, setTheme } from './theme';
 import { BUILTIN_PRESETS } from './presets';
+
+const MOON = 'M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5Z';
+const SUN = 'M8 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1';
+
+/** Small line icons for the theme switch (text glyphs like ☀ render tiny in some fonts). */
+function themeIcon(theme: 'light' | 'dark'): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.6');
+  path.setAttribute('stroke-linecap', 'round');
+  // a moon to switch to dark, a sun to switch to light
+  path.setAttribute('d', theme === 'light' ? MOON : SUN);
+  svg.append(path);
+  return svg;
+}
 
 /** Top bar, timeline and their live state. */
 export class Chrome {
@@ -24,7 +47,16 @@ export class Chrome {
     presetSel.value = app.ui.presetId;
     const isUser = app.ui.presetId.startsWith('user:');
     bar.append(
-      h('h1', { class: 'brand' }, bayer('idle', { size: 30, sticker: true, className: 'logo' }), h('span', { class: 'brand-name' }, 'BACKBRUSH')),
+      h(
+        'h1',
+        { class: 'brand' },
+        h(
+          'button',
+          { class: 'brand-btn', title: t('About Backbrush'), 'aria-label': t('About Backbrush'), onclick: () => app.intro.open() },
+          livelyBayer({ size: 30, sticker: true, className: 'logo' }),
+          h('span', { class: 'brand-name' }, 'BACKBRUSH'),
+        ),
+      ),
       h(
         'div',
         { class: 'group presets' },
@@ -44,6 +76,16 @@ export class Chrome {
         h('button', { id: 'redo', class: 'btn small ghost', title: t('Redo (⇧⌘Z)'), 'aria-label': t('Redo'), onclick: () => app.store.redo() }, '↷'),
         h('button', { id: 'compare', class: 'btn small', title: t('Before / after (B)'), onclick: () => app.toggleCompare() }, t('Compare')),
         h('button', { class: 'btn small hide-narrow', title: t('Randomize dither & palette (R)'), onclick: () => app.randomize() }, t('Surprise')),
+        h('button', {
+          id: 'theme',
+          class: 'btn small ghost icon-btn hide-narrow',
+          title: currentTheme() === 'light' ? t('Switch to the dark theme') : t('Switch to the light theme'),
+          'aria-label': currentTheme() === 'light' ? t('Switch to the dark theme') : t('Switch to the light theme'),
+          onclick: () => {
+            setTheme(currentTheme() === 'light' ? 'dark' : 'light');
+            this.buildTopbar();
+          },
+        }, themeIcon(currentTheme())),
         h('button', {
           class: 'btn small ghost lang hide-narrow',
           title: t('Language'),
@@ -89,6 +131,15 @@ export class Chrome {
             app.relocalize();
           },
         },
+        {
+          label: currentTheme() === 'light' ? t('Switch to the dark theme') : t('Switch to the light theme'),
+          run: () => {
+            setTheme(currentTheme() === 'light' ? 'dark' : 'light');
+            this.buildTopbar();
+          },
+        },
+        { label: t('About Backbrush'), run: () => app.intro.open() },
+        { label: t('Show the walkthrough'), run: () => app.tour.start() },
         app.pwa.canInstall ? { label: t('Install app'), run: () => app.pwa.install() } : null,
         isUser ? { label: t('Delete preset'), run: () => app.presets.remove(), danger: true } : null,
       ],

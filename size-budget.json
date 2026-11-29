@@ -1,0 +1,7 @@
+{
+  "$comment": "Byte limits checked by scripts/check-size.mjs (npm run size). Set about 15% above the measured build. js, largestJs and css are gzip sizes; assets is the raw size of images and fonts in dist/.",
+  "js": 125000,
+  "largestJs": 99000,
+  "css": 7000,
+  "assets": 792000
+}

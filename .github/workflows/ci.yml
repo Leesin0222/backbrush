@@ -32,6 +32,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Size budget
+        run: npm run size
+
       # Chrome comes preinstalled on the runner (Playwright's Chromium lacks H.264);
       # Firefox and WebKit (Safari's engine) are Playwright builds.
       - name: Install Firefox and WebKit
@@ -48,4 +51,35 @@ jobs:
           path: |
             playwright-report
             test-results
+          retention-days: 7
+
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # Audits dist/ with the preinstalled Chrome (lighthouserc.json).
+      # Accessibility, best practices and SEO fail the job; performance only warns.
+      - name: Lighthouse
+        run: npm run lighthouse
+
+      # reports stay inside the run as an artifact; nothing is published elsewhere
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: .lighthouseci
+          include-hidden-files: true
           retention-days: 7

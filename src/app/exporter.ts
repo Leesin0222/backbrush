@@ -4,23 +4,31 @@ import { zipSync } from 'fflate';
 import type { Frame } from '../engine/effects';
 import { flatten, upscale } from '../engine/frame';
 import { GifWriter } from '../engine/gif';
+import { assembleApng } from '../engine/apng';
+import { splitPlates } from '../engine/plates';
+import { layoutSheet, sheetJson } from '../engine/spritesheet';
 import { frameToSvg } from '../engine/svg';
+import { assembleAnimatedWebp, webpIsLossless } from '../engine/webp-anim';
 
 export { upscale };
 
-export type StillFormat = 'png' | 'jpg' | 'webp' | 'svg';
+export type StillFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'plates';
 export type VideoFormat = 'mp4' | 'webm';
-export type AnimFormat = 'gif' | VideoFormat;
+export type AnimFormat = 'gif' | 'apng' | 'webpanim' | 'sheet' | VideoFormat;
 export type ExportFormat = StillFormat | AnimFormat;
 
-export const FORMATS: { value: ExportFormat; label: string; animated: boolean }[] = [
-  { value: 'png', label: 'PNG', animated: false },
-  { value: 'jpg', label: 'JPG', animated: false },
-  { value: 'webp', label: 'WebP', animated: false },
-  { value: 'svg', label: 'SVG (vector)', animated: false },
-  { value: 'gif', label: 'GIF (animated)', animated: true },
-  { value: 'mp4', label: 'MP4 (H.264)', animated: true },
-  { value: 'webm', label: 'WebM (VP9)', animated: true },
+export const FORMATS: { value: ExportFormat; label: string; animated: boolean; ext: string }[] = [
+  { value: 'png', label: 'PNG', animated: false, ext: 'png' },
+  { value: 'jpg', label: 'JPG', animated: false, ext: 'jpg' },
+  { value: 'webp', label: 'WebP', animated: false, ext: 'webp' },
+  { value: 'svg', label: 'SVG (vector)', animated: false, ext: 'svg' },
+  { value: 'plates', label: 'Print plates (ZIP)', animated: false, ext: 'zip' },
+  { value: 'gif', label: 'GIF (animated)', animated: true, ext: 'gif' },
+  { value: 'apng', label: 'APNG (animated PNG)', animated: true, ext: 'png' },
+  { value: 'webpanim', label: 'WebP (animated)', animated: true, ext: 'webp' },
+  { value: 'sheet', label: 'Sprite sheet (ZIP)', animated: true, ext: 'zip' },
+  { value: 'mp4', label: 'MP4 (H.264)', animated: true, ext: 'mp4' },
+  { value: 'webm', label: 'WebM (VP9)', animated: true, ext: 'webm' },
 ];
 
 export interface ExportOptions {
@@ -52,6 +60,77 @@ export async function encodeStill(f: Frame, o: ExportOptions): Promise<Blob> {
   return new Promise((resolve, reject) =>
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('Encoding failed'))), type, o.quality),
   );
+}
+
+function canvasBytes(c: HTMLCanvasElement, type: string, quality?: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) =>
+    c.toBlob(async (b) => (b && b.type === type ? resolve(new Uint8Array(await b.arrayBuffer())) : reject(new Error('Encoding failed'))), type, quality),
+  );
+}
+
+/** One black-on-white PNG per ink, for Risograph or screen printing, in a ZIP. */
+export async function encodePlates(f: Frame, colors: string[], scale: number): Promise<Blob> {
+  const plates = splitPlates(f, colors);
+  if (!plates.length) throw new Error('This palette has only the paper colour, so there is nothing to print.');
+  const files = await Promise.all(
+    plates.map(async (p, i) => ({
+      name: `${String(i + 1).padStart(2, '0')}-${p.color.replace('#', '')}.png`,
+      data: await canvasBytes(frameCanvas(upscale(p.frame, scale)), 'image/png'),
+    })),
+  );
+  files.push({ name: 'preview.png', data: await canvasBytes(frameCanvas(upscale(f, scale)), 'image/png') });
+  return zipFiles(files);
+}
+
+let losslessWebp: Promise<boolean> | null = null;
+/** True when canvas.toBlob can write lossless WebP (Chrome can; Safari can't write WebP at all). */
+export function canEncodeLosslessWebp(): Promise<boolean> {
+  losslessWebp ??= (async () => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 4;
+    try {
+      return webpIsLossless(await canvasBytes(c, 'image/webp', 1));
+    } catch {
+      return false;
+    }
+  })();
+  return losslessWebp;
+}
+
+/** Animated PNG, WebP (lossless) or a sprite sheet with its JSON, from rendered frames. */
+export async function encodeFrames(format: 'apng' | 'webpanim' | 'sheet', src: FrameStream, scale: number, name: string, onProgress: Progress, signal: AbortSignal): Promise<Blob> {
+  const delay = 1000 / src.fps;
+  const frames: Uint8Array[] = [];
+  let sheet: { canvas: HTMLCanvasElement; cols: number; w: number; h: number } | null = null;
+  let size = { w: 0, h: 0 };
+  let i = 0;
+  for await (const raw of src.frames) {
+    if (signal.aborted) throw aborted();
+    const f = upscale(raw, scale);
+    size = { w: f.width, h: f.height };
+    if (format === 'sheet') {
+      if (!sheet) {
+        const l = layoutSheet(src.count, f.width, f.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = l.width;
+        canvas.height = l.height;
+        sheet = { canvas, cols: l.cols, w: f.width, h: f.height };
+      }
+      sheet.canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(f.data), f.width, f.height), (i % sheet.cols) * sheet.w, Math.floor(i / sheet.cols) * sheet.h);
+    } else {
+      const bytes = await canvasBytes(frameCanvas(f), format === 'apng' ? 'image/png' : 'image/webp', 1);
+      if (format === 'webpanim' && !webpIsLossless(bytes)) throw new Error('This browser can only write lossy WebP, which would blur the dither. Try APNG or GIF.');
+      frames.push(bytes);
+    }
+    onProgress(++i, src.count);
+  }
+  if (format === 'apng') return new Blob([assembleApng(frames, frames.map(() => delay)) as BlobPart], { type: 'image/png' });
+  if (format === 'webpanim') return new Blob([assembleAnimatedWebp(frames, frames.map(() => delay), size.w, size.h) as BlobPart], { type: 'image/webp' });
+  const s = sheet!;
+  return zipFiles([
+    { name: `${name}.png`, data: await canvasBytes(s.canvas, 'image/png') },
+    { name: `${name}.json`, data: new TextEncoder().encode(sheetJson(name, i, s.w, s.h, s.cols, src.fps)) },
+  ]);
 }
 
 export async function copyToClipboard(f: Frame, scale: number): Promise<void> {

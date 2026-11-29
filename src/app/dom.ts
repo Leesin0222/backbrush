@@ -71,7 +71,7 @@ export function toast(msg: string, kind: 'info' | 'error' = 'info', pose?: Pose)
     document.body.append(el);
   }
   el.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
-  el.replaceChildren(...(pose ? [bayer(pose, { size: 40 })] : []), h('span', {}, msg));
+  el.replaceChildren(...(pose ? [bayer(pose, { size: 40, className: pose === 'happy' ? 'hop' : undefined })] : []), h('span', {}, msg));
   // no 'info' class: it would pick up the sidebar's .info box styles
   el.className = `show${kind === 'error' ? ' error' : ''}${pose ? ' with-bayer' : ''}`;
   clearTimeout(toastTimer);

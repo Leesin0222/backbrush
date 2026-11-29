@@ -12,10 +12,13 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "render:sample": "node scripts/render-sample.mjs .context/sample.png 1440 900 3 && ffmpeg -y -v error -i .context/sample.png -q:v 2 src/assets/sample.jpg",
     "e2e": "playwright test",
-    "test:all": "npm run typecheck && npm test && npm run e2e"
+    "test:all": "npm run typecheck && npm test && npm run e2e",
+    "size": "node scripts/check-size.mjs",
+    "lighthouse": "lhci autorun"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@lhci/cli": "^0.16.1",
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",

@@ -21,6 +21,7 @@ async function boot(page) {
   await page.goto(URL);
   await page.evaluate(() => {
     localStorage.clear();
+    localStorage.setItem('backbrush.onboarded', '1');
     localStorage.setItem('backbrush.lang', 'en');
   });
   await page.reload();
@@ -45,7 +46,7 @@ const compose = (page, fn, arg) => page.evaluate(fn, arg).then((b64) => Buffer.f
 
 try {
   const browser = await chromium.launch({ channel: 'chrome' });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, locale: 'en-US' });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, locale: 'en-US', colorScheme: 'dark' });
   await boot(page);
 
   // hero: the untouched render on the left, a 1-bit dither on the right

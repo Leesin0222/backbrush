@@ -12,6 +12,8 @@ export interface RenderResult extends Frame {
 interface Pending {
   req: WorkerRequest;
   preview: boolean;
+  /** Must run on worker 0, the one with the WebGL context. */
+  pinned: boolean;
   resolve: (r: RenderResult | null) => void;
   reject: (e: Error) => void;
 }
@@ -89,13 +91,23 @@ export class Renderer {
     return r;
   }
 
-  private enqueue(job: RenderJob, preview: boolean): Promise<RenderResult | null> {
+  /**
+   * Export render on the GPU (worker 0). The result says whether the GPU was actually
+   * used; settings the GPU can't do come back from the CPU path on that worker.
+   */
+  async renderGpu(job: RenderJob): Promise<RenderResult> {
+    const r = await this.enqueue({ ...job, preferGpu: true }, false, true);
+    if (!r) throw new Error('Render cancelled');
+    return r;
+  }
+
+  private enqueue(job: RenderJob, preview: boolean, pinned = preview): Promise<RenderResult | null> {
     return new Promise((resolve, reject) => {
       // copy so cached source frames are never detached by the transfer
       const data = job.data.slice();
       const mask = job.mask?.slice();
       const req: WorkerRequest = { ...job, id: this.nextId++, data, mask, settings: JSON.parse(JSON.stringify(job.settings)) };
-      this.queue.push({ req, preview, resolve, reject });
+      this.queue.push({ req, preview, pinned, resolve, reject });
       this.pump();
     });
   }
@@ -104,8 +116,8 @@ export class Renderer {
     for (let i = 0; i < this.slots.length && this.queue.length; i++) {
       const slot = this.slots[i];
       if (slot.inflight) continue;
-      // previews are pinned to worker 0; exports use any idle worker
-      const idx = this.queue.findIndex((q) => (q.preview ? i === 0 : true));
+      // previews and GPU exports are pinned to worker 0; other exports use any idle worker
+      const idx = this.queue.findIndex((q) => (q.pinned ? i === 0 : true));
       if (idx < 0) continue;
       const [next] = this.queue.splice(idx, 1);
       slot.inflight = next;

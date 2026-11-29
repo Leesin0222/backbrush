@@ -26,6 +26,14 @@
     <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" href="./favicon.png" type="image/png" sizes="64x64" />
     <title>Backbrush · Dithering Studio</title>
+    <script>
+      // pick the ink or paper theme before the first paint (see src/app/theme.ts)
+      try {
+        var t = localStorage.getItem('backbrush.theme');
+        var light = t === 'light' || (t !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches);
+        document.documentElement.dataset.theme = light ? 'light' : 'dark';
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <header id="topbar"></header>

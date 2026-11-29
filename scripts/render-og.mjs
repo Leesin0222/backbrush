@@ -16,7 +16,8 @@ const server = spawn('npx', ['vite', 'preview', '--port', '4180', '--strictPort'
 await new Promise((r) => setTimeout(r, 1500));
 try {
   const browser = await chromium.launch({ channel: 'chrome' });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, locale: 'en-US' });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, locale: 'en-US', colorScheme: 'dark' });
+  await page.addInitScript(() => localStorage.setItem('backbrush.onboarded', '1'));
   await page.goto('http://localhost:4180/');
   await page.waitForSelector('#status:has-text("ms")');
   await page.locator('.preset-select').selectOption({ label: preset });

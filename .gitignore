@@ -5,3 +5,4 @@ dist
 .context
 test-results
 playwright-report
+.lighthouseci
