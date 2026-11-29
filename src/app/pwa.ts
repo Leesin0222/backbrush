@@ -24,6 +24,10 @@ export class Pwa {
       this.installEvent = e as InstallPromptEvent;
       this.app.chrome.buildTopbar();
     });
+    // everything runs locally, so going offline only matters for Lospec imports
+    const offline = () => toast(t('You’re offline. Backbrush keeps working.'), 'info', 'sleep');
+    window.addEventListener('offline', offline);
+    if (!navigator.onLine) offline();
     window.addEventListener('appinstalled', () => {
       this.installEvent = null;
       this.app.chrome.buildTopbar();

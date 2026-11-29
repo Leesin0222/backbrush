@@ -165,7 +165,7 @@ export class ExportController {
     const r = await this.produce();
     if (!r) return;
     download(r.blob, r.name);
-    toast(r.message);
+    toast(r.message, 'info', 'happy');
   }
 
   /**
@@ -251,7 +251,7 @@ export class ExportController {
       await Promise.all(Array.from({ length: Math.min(files.length, app.renderer.parallelism) }, worker));
       out.push(...(results.filter(Boolean) as { name: string; data: Uint8Array }[]));
       download(zipFiles(out), `backbrush-batch-${files.length}.zip`);
-      toast(t('Processed {n} images', { n: files.length }));
+      toast(t('Processed {n} images', { n: files.length }), 'info', 'happy');
     } catch (e) {
       if ((e as Error).name !== 'AbortError') toast(e instanceof Error ? e.message : t('Batch failed'), 'error');
     } finally {

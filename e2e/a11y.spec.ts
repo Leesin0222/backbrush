@@ -75,3 +75,29 @@ test('the preview, palette and shortcuts work from the keyboard', async ({ page 
   // toasts are announced
   await expect(page.locator('#toast')).toHaveAttribute('role', 'status');
 });
+
+test('toasts, overlays and menus keep readable contrast', async ({ page }) => {
+  await page.goto('/?debug');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(page.locator('#status')).toHaveText(/\d+×\d+ · \d+ ms/, { timeout: 30_000 });
+  const contrast = async (include: string) => {
+    const { violations } = await new AxeBuilder({ page }).withRules(['color-contrast']).include(include).analyze();
+    return violations.flatMap((v) => v.nodes.map((n) => `${n.target.join(' ')}: ${n.any[0]?.message}`));
+  };
+  type Debug = { __app: { loadMedia: (f: File) => Promise<void>; presets: { copyLink: () => void } } };
+  // an error toast (a file that can't be decoded) and an info toast
+  await page.evaluate(() => (window as unknown as Debug).__app.loadMedia(new File(['x'], 'broken.png', { type: 'image/png' })));
+  await expect(page.locator('#toast.error')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await contrast('#toast')).toEqual([]);
+  await page.evaluate(() => (window as unknown as Debug).__app.presets.copyLink());
+  await expect(page.locator('#toast:not(.error)')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await contrast('#toast')).toEqual([]);
+  // the phone layout and its overflow menu
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'More' }).click();
+  expect(await contrast('.menu')).toEqual([]);
+  expect(await contrast('#topbar')).toEqual([]);
+});

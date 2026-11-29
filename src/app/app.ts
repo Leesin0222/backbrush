@@ -1,7 +1,8 @@
 import { isAnimated, type Settings } from '../engine/settings';
 import { Chrome } from './chrome';
+import { bayer } from './bayer';
 import { CurveEditor } from './curves';
-import { clear, pickFiles, toast } from './dom';
+import { clear, h, pickFiles, toast } from './dom';
 import { ExportController } from './export-controller';
 import { probeVideoFormats, type ExportOptions } from './exporter';
 import { Gallery } from './gallery';
@@ -95,6 +96,10 @@ export class App {
 
   constructor() {
     this.viewer = new Viewer(document.getElementById('stage')!);
+    document.querySelector('#drop .drop-box')!.prepend(bayer('idle', { size: 132, sticker: true }));
+    this.busy = h('div', { id: 'busy', class: 'busy', hidden: true }, bayer('ball', { size: 120, sticker: true, className: 'rolling' }), h('span', {}));
+    document.getElementById('stage')!.append(this.busy);
+    this.setBusy(t('Loading…'));
     this.mask = new MaskController(this);
     this.viewer.onZoom = (z) => this.chrome.setZoomLabel(z);
     this.store.subscribe((kind) => {
@@ -194,7 +199,7 @@ export class App {
   /** Text that lives in index.html rather than in rendered components. */
   private localizeStatic(): void {
     document.getElementById('hint')!.textContent = t('Drop an image or video anywhere · ⌘V to paste · G for the algorithm gallery');
-    document.querySelector('#drop div')!.textContent = t('Drop image, video or preset');
+    document.querySelector('#drop .drop-label')!.textContent = t('Drop image, video or preset');
     document.getElementById('curves')!.setAttribute('aria-label', t('Keyframe curves'));
     document.getElementById('sidebar')!.setAttribute('aria-label', t('Settings'));
     this.viewer.canvas.setAttribute('aria-label', t('Preview. Arrow keys pan, + and − zoom, F fits.'));
@@ -234,7 +239,16 @@ export class App {
     await this.loadMedia(file);
   }
 
+  private readonly busy: HTMLElement;
+
+  /** Shows Bayer rolling over the stage with a message (null hides it). */
+  setBusy(text: string | null): void {
+    this.busy.hidden = text === null;
+    this.busy.querySelector('span')!.textContent = text ?? '';
+  }
+
   async loadMedia(file: File, o: { quiet?: boolean } = {}): Promise<void> {
+    this.setBusy(t('Opening {name}…', { name: file.name }));
     try {
       await this.source.loadFile(file);
       this.syncSource();
@@ -248,6 +262,8 @@ export class App {
       if (!o.quiet) toast(t('Loaded {name}', { name: file.name }));
     } catch (e) {
       toast(e instanceof Error ? e.message : t('Could not open that file'), 'error');
+    } finally {
+      this.setBusy(null);
     }
   }
 
@@ -281,6 +297,8 @@ export class App {
     } catch {
       toast(t('Could not load the sample image'), 'error');
       return;
+    } finally {
+      this.setBusy(null);
     }
     this.ui.playing = false;
     this.syncSource();

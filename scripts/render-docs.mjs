@@ -83,7 +83,7 @@ try {
       g.imageSmoothingEnabled = false;
       g.drawImage(b, dx, dy, dw, dh);
       g.restore();
-      g.strokeStyle = '#c8ff3c';
+      g.strokeStyle = '#ff4f9a';
       g.lineWidth = 3;
       g.beginPath();
       g.moveTo(W * 0.56, 0);

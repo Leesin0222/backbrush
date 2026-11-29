@@ -1,3 +1,4 @@
+import { bayer } from './bayer';
 import { h, trapFocus } from './dom';
 import { t } from './i18n';
 
@@ -78,7 +79,8 @@ export function progressDialog(title: string, onCancel: () => void): ProgressDia
     { class: 'modal-backdrop' },
     h(
       'div',
-      { class: 'modal', role: 'dialog', 'aria-label': title },
+      { class: 'modal progress', role: 'dialog', 'aria-label': title },
+      bayer('ball', { size: 84, sticker: true, className: 'rolling' }),
       h('h3', {}, title),
       h('div', { class: 'bar', role: 'progressbar', 'aria-label': title, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, bar),
       h('div', { 'aria-live': 'polite' }, label),
