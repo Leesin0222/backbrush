@@ -1,5 +1,6 @@
 import { isAnimated, type Settings } from '../engine/settings';
 import { Chrome } from './chrome';
+import { CurveEditor } from './curves';
 import { clear, pickFiles, toast } from './dom';
 import { ExportController } from './export-controller';
 import { probeVideoFormats, type ExportOptions } from './exporter';
@@ -16,6 +17,7 @@ import { PresetController } from './presets-controller';
 import { looksLikeProject, ProjectController } from './project';
 import { randomSettings } from './randomize';
 import { Renderer, type RenderJob } from './renderer';
+import { BottomSheet } from './sheet';
 import { buildSidebar } from './sidebar';
 import { Source } from './source';
 import { Store } from './store';
@@ -70,6 +72,8 @@ export class App {
   readonly palettes = new PaletteLibrary(this);
   readonly presetGallery = new PresetGallery(this);
   readonly pwa = new Pwa(this);
+  readonly curves = new CurveEditor(this);
+  readonly sheet = new BottomSheet();
   /** Whether WebGL2 previews are possible on this device. */
   gpuSupported = false;
   /** Video formats this browser can encode (filled in at startup). */
@@ -97,8 +101,10 @@ export class App {
       if (kind === 'structure') {
         this.renderSidebar();
         this.chrome.updateMarkers();
+        this.curves.rebuild();
       }
       this.chrome.updateToolbar();
+      this.curves.draw();
       this.requestRender();
     });
     this.chrome.buildTopbar();
@@ -189,6 +195,11 @@ export class App {
   private localizeStatic(): void {
     document.getElementById('hint')!.textContent = t('Drop an image or video anywhere · ⌘V to paste · G for the algorithm gallery');
     document.querySelector('#drop div')!.textContent = t('Drop image, video or preset');
+    document.getElementById('curves')!.setAttribute('aria-label', t('Keyframe curves'));
+    document.getElementById('sidebar')!.setAttribute('aria-label', t('Settings'));
+    this.viewer.canvas.setAttribute('aria-label', t('Preview. Arrow keys pan, + and − zoom, F fits.'));
+    this.sheet.localize();
+    this.curves.rebuild();
   }
 
   setGpu(on: boolean): void {
@@ -371,7 +382,11 @@ export class App {
   /** Everything a worker needs to render the current source at `time`. */
   job(time: number, draft = 1): RenderJob | null {
     const grab = this.source.grab(this.s.pixelSize, this.ui.maxSize, draft);
-    if (!grab) return null;
+    return grab ? this.jobFor(grab, time, draft) : null;
+  }
+
+  /** A render job for pixels that were captured some other way (e.g. decoded video frames). */
+  jobFor(grab: { width: number; height: number; data: Uint8ClampedArray }, time: number, draft = 1): RenderJob {
     const full = this.source.processSize(this.s.pixelSize, this.ui.maxSize);
     return {
       ...grab,

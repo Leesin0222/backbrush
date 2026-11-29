@@ -67,13 +67,13 @@
 <td valign="top">
 
 **애니메이션**\
-노이즈, 스크롤, 회전, 톤 변화를 시간에 따라 줄 수 있습니다.<br>모든 슬라이더는 키프레임을 지원합니다.
+노이즈, 스크롤, 회전, 톤 변화를 시간에 따라 줄 수 있습니다.<br>모든 슬라이더는 키프레임을 지원하고, 커브 편집기에서 키를 끌어 시간과 값을 바꿉니다.
 
 </td>
 <td valign="top">
 
 **영상, 웹캠**\
-영상의 fps를 자동으로 맞춥니다.<br>지정한 구간을 원본 오디오와 함께 MP4나 WebM으로 내보냅니다.
+영상의 fps를 자동으로 맞추고, 내보낼 때는 WebCodecs로 프레임을 하나씩 디코딩해 빠지는 프레임이 없습니다.<br>지정한 구간을 원본 오디오와 함께 MP4나 WebM으로 내보냅니다.
 
 </td>
 </tr>
@@ -81,7 +81,7 @@
 <td valign="top">
 
 **마스크**\
-브러시로 칠한 영역에만 디더를 적용합니다.<br>나머지 영역은 원본으로 두거나 투명하게 처리합니다.
+브러시, 비슷한 색을 고르는 자동 선택, 밝기 범위로 디더를 적용할 영역을 정합니다.<br>가장자리를 부드럽게 할 수 있고 실행 취소를 지원합니다. 나머지 영역은 원본으로 두거나 투명하게 처리합니다.
 
 </td>
 <td valign="top">
@@ -101,7 +101,7 @@ PNG, JPG, WebP, GIF, MP4, WebM, SVG를 지원합니다.<br>SVG는 가장 어두�
 <td valign="top">
 
 **성능**\
-미리보기는 WebGL2로, 내보내기는 여러 워커에서 병렬로 처리합니다.<br>4K 오더드 디더 미리보기는 약 30ms가 걸립니다.
+미리보기는 디더와 이펙트 모두 WebGL2로, 내보내기는 여러 워커에서 병렬로 처리합니다.<br>4K 오더드 디더 미리보기는 약 30ms가 걸립니다.
 
 </td>
 </tr>
@@ -115,7 +115,7 @@ PNG, JPG, WebP, GIF, MP4, WebM, SVG를 지원합니다.<br>SVG는 가장 어두�
 <td valign="top">
 
 **지원 환경**\
-Chrome, Safari, Firefox에서 자동으로 테스트합니다.<br>오프라인에서도 동작하며 앱으로 설치할 수 있습니다.
+Chrome, Safari, Firefox에서 자동으로 테스트합니다. 오프라인에서도 동작하며 앱으로 설치할 수 있습니다.<br>휴대폰에서는 설정 패널이 아래에서 올라오는 시트로 바뀝니다. 키보드와 스크린 리더로도 쓸 수 있도록 접근성 검사를 테스트에 포함했습니다.
 
 </td>
 </tr>
@@ -149,6 +149,7 @@ Chrome, Safari, Firefox에서 자동으로 테스트합니다.<br>오프라인�
 | `P` | 프리셋 갤러리 |
 | `B` | 원본과 결과 비교 |
 | `M` | 마스크 칠하기 |
+| `K` | 키프레임 커브 편집기 |
 | `R` | 무작위 룩 |
 | `,` `.` | 이전, 다음 알고리즘 |
 | `[` `]` | 픽셀 크기 줄이기, 키우기 |
@@ -190,15 +191,18 @@ src/
     ascii.ts           글자 디더링과 내장 비트맵 폰트
     palette.ts         최근접 색 탐색, k-means 추출, 그라디언트
     effects.ts         이펙트 스택
-    keyframes.ts       키프레임 보간
+    keyframes.ts       키프레임 보간, 값 범위
+    selection.ts       자동 선택, 밝기 범위 선택
+    demux.ts           MP4, WebM 디먹서 (WebCodecs 디코딩용)
     pipeline.ts        키프레임 → 보정 → 디더 → 마스크 → 이펙트 → 알파
     svg.ts / gif.ts    벡터 내보내기, 프레임 차분 GIF
-  worker/            렌더 워커와 WebGL2 경로
+  worker/            렌더 워커, WebGL2 디더와 이펙트
   app/               UI
     app.ts             상태, 소스, 재생, 미리보기 루프
     sidebar.ts         사이드바
     export-controller.ts, presets-controller.ts, project.ts,
-    keyframes-ui.ts, mask.ts, palette-library.ts, chrome.ts, input.ts
+    keyframes-ui.ts, curves.ts, mask.ts, palette-library.ts, chrome.ts,
+    sheet.ts, video-reader.ts, input.ts
     i18n.ts            한국어와 영어
 tests/               유닛 테스트 (vitest)
 e2e/                 E2E 테스트 (Playwright)

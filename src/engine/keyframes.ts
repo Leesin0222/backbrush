@@ -147,3 +147,37 @@ export function pathLabel(s: Settings, path: string): string {
   }
   return path;
 }
+
+/** Slider ranges for the non-ParamDef paths (kept in sync with the sidebar). */
+const FIXED_RANGES: Record<string, [number, number]> = {
+  'adjust.brightness': [-1, 1],
+  'adjust.contrast': [-1, 1],
+  'adjust.gamma': [0.2, 3],
+  'adjust.saturation': [0, 2],
+  'adjust.hue': [-180, 180],
+  'adjust.blackPoint': [0, 1],
+  'adjust.whitePoint': [0, 1],
+  'adjust.blur': [0, 20],
+  'adjust.sharpen': [0, 3],
+  'dither.spread': [0, 1.5],
+  'dither.bias': [-1, 1],
+};
+
+/** Value range of a keyframeable path, for drawing and dragging curves. */
+export function pathRange(s: Settings, path: string): [number, number] {
+  const fixed = FIXED_RANGES[path];
+  if (fixed) return fixed;
+  const parts = path.split('.');
+  const def =
+    parts[0] === 'dither'
+      ? ALGORITHM_MAP.get(parts[2])?.params.find((p) => p.key === parts[3])
+      : parts[0] === 'effects'
+        ? EFFECT_MAP.get(s.effects.find((e) => e.uid === parts[1])?.type ?? '')?.params.find((p) => p.key === parts[2])
+        : undefined;
+  if (def?.type === 'range') return [def.min, def.max];
+  // unknown: fit the keys with some headroom
+  const vals = (s.keyframes[path] ?? []).map((k) => k.v);
+  const lo = Math.min(0, ...vals);
+  const hi = Math.max(1, ...vals);
+  return [lo, hi];
+}

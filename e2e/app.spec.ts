@@ -19,7 +19,7 @@ async function boot(page: Page): Promise<string[]> {
 
 async function openSection(page: Page, id: string): Promise<void> {
   const d = page.locator(`details[data-id="${id}"]`);
-  if (!(await d.evaluate((el) => (el as HTMLDetailsElement).open))) await d.locator('summary').click();
+  if (!(await d.evaluate((el) => (el as HTMLDetailsElement).open))) await d.locator(':scope > summary').click();
 }
 
 async function exportAs(page: Page, format: string): Promise<{ download: Download; bytes: Buffer }> {

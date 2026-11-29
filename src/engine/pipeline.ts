@@ -1,6 +1,6 @@
 import { applyAdjustments } from './adjust';
 import { dither, type Motion } from './dither';
-import { applyEffects, type Frame } from './effects';
+import { applyEffects, type EffectContext, type EffectInstance, type Frame } from './effects';
 import { upscale } from './frame';
 import { applyKeyframes } from './keyframes';
 import { getQuantizer, type Quantizer } from './palette';
@@ -25,7 +25,7 @@ export interface RenderInput {
   effectScale?: number;
   /**
    * Optional region mask at processing resolution (0..255, one byte per pixel).
-   * Where it is below 128 the dither is replaced according to `maskOutside`.
+   * 255 keeps the dither, 0 shows `maskOutside`, values between blend (feathered edges).
    */
   mask?: Uint8Array;
   maskOutside?: 'original' | 'transparent';
@@ -41,8 +41,11 @@ export type DitherAccel = (a: {
   quantizer: Quantizer;
 }) => Uint8ClampedArray | null;
 
+/** Optional accelerated effects stage; returns false to fall back to the CPU. */
+export type EffectsAccel = (frame: Frame, effects: EffectInstance[], ctx: EffectContext) => boolean;
+
 /** Full pipeline: keyframes → adjustments → dither → (upscale) → effects → alpha. Pure; safe in a worker. */
-export function renderFrame(input: RenderInput, accel?: DitherAccel): Frame {
+export function renderFrame(input: RenderInput, accel?: DitherAccel, fxAccel?: EffectsAccel): Frame {
   const { width: w, height: h } = input;
   const s = applyKeyframes(input.settings, input.time);
   const f = Math.max(1, input.resScale ?? 1);
@@ -63,23 +66,34 @@ export function renderFrame(input: RenderInput, accel?: DitherAccel): Frame {
   const k = s.effectsHiRes ? Math.max(1, Math.round(input.effectScale ?? 1)) : 1;
   if (k > 1 && s.effects.some((e) => e.enabled)) frame = upscale(frame, k);
   // draft frames are f× coarser: shrink pixel-valued effect params to keep their on-screen size
-  applyEffects(frame, s.effects, { time: input.time, frame: input.frame, unit: 1 / f });
+  const ctx: EffectContext = { time: input.time, frame: input.frame, unit: 1 / f };
+  if (!fxAccel?.(frame, s.effects, ctx)) applyEffects(frame, s.effects, ctx);
 
   if (s.transparency) applyAlpha(frame, input.data, w, h);
   return frame;
 }
 
-/** Outside the mask, show the untouched source (or nothing). */
+/**
+ * Outside the mask, show the untouched source (or nothing). Soft mask values blend
+ * the dither with the original, so feathered edges fade instead of stepping.
+ */
 function applyMask(frame: Frame, src: Uint8ClampedArray, mask: Uint8Array, outside: 'original' | 'transparent'): void {
   const d = frame.data;
   for (let i = 0; i < mask.length; i++) {
-    if (mask[i] >= 128) continue;
+    const m = mask[i];
+    if (m === 255) continue;
     const j = i * 4;
-    if (outside === 'transparent') d[j + 3] = 0;
-    else {
+    if (outside === 'transparent') {
+      d[j + 3] = (d[j + 3] * m) / 255;
+    } else if (m === 0) {
       d[j] = src[j];
       d[j + 1] = src[j + 1];
       d[j + 2] = src[j + 2];
+    } else {
+      const a = m / 255;
+      d[j] = d[j] * a + src[j] * (1 - a);
+      d[j + 1] = d[j + 1] * a + src[j + 1] * (1 - a);
+      d[j + 2] = d[j + 2] * a + src[j + 2] * (1 - a);
     }
   }
 }

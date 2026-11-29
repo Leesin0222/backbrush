@@ -20,8 +20,8 @@ export interface EffectContext {
   unit?: number;
 }
 
-/** A pixel-valued parameter converted to frame pixels. */
-function px(p: Params, key: string, ctx: EffectContext, fallback = 0): number {
+/** A pixel-valued parameter converted to frame pixels. Shared with the GPU path. */
+export function px(p: Params, key: string, ctx: EffectContext, fallback = 0): number {
   return num(p, key, fallback) * (ctx.unit ?? 1);
 }
 
@@ -45,7 +45,8 @@ const seedParams = (rate: number): ParamDef[] => [
   range('seed', 'Seed', 0, 999, 1, 1),
 ];
 
-function timeSeed(p: Params, ctx: EffectContext): number {
+/** Seed for glitch effects: fixed, or stepping `rate` times per second. Shared with the GPU path. */
+export function timeSeed(p: Params, ctx: EffectContext): number {
   return num(p, 'seed', 1) * 7919 + Math.floor(ctx.time * num(p, 'rate', 0));
 }
 
@@ -523,6 +524,14 @@ export const EFFECTS: EffectDef[] = [
 ];
 
 export const EFFECT_MAP = new Map(EFFECTS.map((e) => [e.id, e]));
+
+/** Effect params with defaults filled in. */
+export function effectParams(fx: EffectInstance): Params {
+  const def = EFFECT_MAP.get(fx.type);
+  const params: Params = {};
+  for (const d of def?.params ?? []) params[d.key] = d.default;
+  return { ...params, ...fx.params };
+}
 
 export function applyEffects(f: Frame, effects: EffectInstance[], ctx: EffectContext): void {
   for (const fx of effects) {

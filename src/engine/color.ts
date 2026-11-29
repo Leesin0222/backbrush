@@ -13,19 +13,19 @@ export function luma(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-const SRGB_TO_LINEAR = new Float32Array(256);
-for (let i = 0; i < 256; i++) {
-  const c = i / 255;
-  SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
 /** sRGB 0..255 → linear light 0..1 (interpolated LUT). */
 export function toLinear(v: number): number {
-  const c = clamp255(v);
-  const i = c | 0;
-  if (i >= 255) return 1;
-  const f = c - i;
-  return SRGB_TO_LINEAR[i] * (1 - f) + SRGB_TO_LINEAR[i + 1] * f;
+  // 16 sub-steps per code value: a direct lookup is as accurate as interpolating and
+  // much faster on the hot paths (this runs several times per pixel in linear mode)
+  if (v <= 0) return 0;
+  if (v >= 255) return 1;
+  return TO_LINEAR_FINE[(v * 16 + 0.5) | 0];
+}
+
+const TO_LINEAR_FINE = new Float32Array(255 * 16 + 1);
+for (let i = 0; i < TO_LINEAR_FINE.length; i++) {
+  const c = i / 16 / 255;
+  TO_LINEAR_FINE[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
 /** sRGB (0..255) to OKLab. L is 0..1, a/b roughly -0.4..0.4. */

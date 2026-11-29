@@ -1,6 +1,6 @@
 import { ALGORITHMS, CATEGORY_LABELS, type Category } from '../engine/dither';
 import type { App } from './app';
-import { h } from './dom';
+import { arrowNav, h, trapFocus } from './dom';
 import { t } from './i18n';
 
 /** CSS size of each tile; the crop inside is shown at true scale (1 dithered px = pixelSize CSS px). */
@@ -31,7 +31,11 @@ export class Gallery {
     this.el?.remove();
     this.el = null;
     window.removeEventListener('keydown', this.onKey, true);
+    this.release?.();
+    this.release = null;
   }
+
+  private release: (() => void) | null = null;
 
   open(): void {
     this.close();
@@ -65,6 +69,7 @@ export class Gallery {
               'button',
               {
                 class: `tile${a.id === app.s.dither.algorithm ? ' current' : ''}`,
+                'aria-current': a.id === app.s.dither.algorithm ? 'true' : undefined,
                 title: a.name,
                 onclick: () => {
                   app.store.update((s) => (s.dither.algorithm = a.id), 'structure');
@@ -84,7 +89,7 @@ export class Gallery {
       { class: 'gallery', onclick: (e: Event) => e.target === this.el && this.close() },
       h(
         'div',
-        { class: 'gallery-panel' },
+        { class: 'gallery-panel', role: 'dialog', 'aria-label': t('Algorithms') },
         h(
           'header',
           {},
@@ -97,6 +102,9 @@ export class Gallery {
     );
     document.getElementById('workspace')!.append(this.el);
     window.addEventListener('keydown', this.onKey, true);
+    const panel = this.el.querySelector<HTMLElement>('.gallery-panel')!;
+    arrowNav(panel, '.tile');
+    this.release = trapFocus(panel, { initial: panel.querySelector<HTMLElement>('.tile.current') ?? panel.querySelector<HTMLElement>('.tile') });
     this.el.querySelector('.tile.current')?.scrollIntoView({ block: 'center' });
     void this.renderTiles(tiles, crop, cw, ch, this.token);
   }

@@ -30,15 +30,18 @@
   <body>
     <header id="topbar"></header>
     <main id="layout">
-      <aside id="sidebar"></aside>
+      <button id="sheet-handle" type="button" aria-controls="sidebar"><span></span></button>
+      <aside id="sidebar" aria-label="Settings"></aside>
       <section id="workspace">
         <div id="stage"></div>
+        <section id="curves" hidden aria-label="Keyframe curves"></section>
         <footer id="timeline"></footer>
         <div id="status" class="mono"></div>
         <div id="hint" class="mono">Drop an image or video anywhere · ⌘V to paste · G for the algorithm gallery</div>
       </section>
     </main>
-    <div id="drop"><div>Drop image, video or preset</div></div>
+    <div id="drop" aria-hidden="true"><div>Drop image, video or preset</div></div>
+    <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

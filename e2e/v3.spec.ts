@@ -19,7 +19,7 @@ async function boot(page: Page, query = ''): Promise<string[]> {
 
 async function openSection(page: Page, id: string): Promise<void> {
   const d = page.locator(`details[data-id="${id}"]`);
-  if (!(await d.evaluate((el) => (el as HTMLDetailsElement).open))) await d.locator('summary').click();
+  if (!(await d.evaluate((el) => (el as HTMLDetailsElement).open))) await d.locator(':scope > summary').click();
 }
 
 async function exportBytes(page: Page, format: string): Promise<Buffer> {
@@ -69,7 +69,7 @@ test('mask painting keeps the original where painted', async ({ page }) => {
   await boot(page);
   await openSection(page, 'mask');
   await page.getByRole('button', { name: 'Paint mask' }).click();
-  await page.locator('details[data-id="mask"] .row.range input').evaluate((el) => {
+  await page.locator('details[data-id="mask"] .row.range', { hasText: 'Brush size' }).locator('input').evaluate((el) => {
     (el as HTMLInputElement).value = '300';
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -185,11 +185,62 @@ test.describe('mobile', () => {
 
   test('fits a phone screen', async ({ page }) => {
     const errors = await boot(page);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // body has overflow:hidden, so measure every container rather than the document
+    const overflow = await page.evaluate(() =>
+      Math.max(...['html', 'body', '#topbar', '#layout', '#sidebar', '#timeline'].map((q) => document.querySelector(q)!.scrollWidth)) - window.innerWidth,
+    );
     expect(overflow).toBeLessThanOrEqual(0);
     await expect(page.getByRole('button', { name: 'Open…' })).toBeVisible();
     await expect(page.locator('.viewer-canvas')).toBeVisible();
     expect(errors).toEqual([]);
+  });
+
+  test('the top bar fits and extra actions live in the ⋯ menu', async ({ page }) => {
+    const errors = await boot(page);
+    const bar = await page.locator('#topbar').evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(bar).toBeLessThanOrEqual(0);
+    await expect(page.getByRole('button', { name: 'Copy link' })).toBeHidden();
+    await page.getByRole('button', { name: 'More' }).click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Save as preset' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Copy link' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await expect(menu.getByRole('menuitem').last()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'More' })).toBeFocused();
+    // switching language from the menu
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: '한국어' }).click();
+    await expect(page.getByRole('button', { name: '더 보기' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('the settings sheet expands, collapses and drags', async ({ page }) => {
+    await boot(page);
+    const layout = page.locator('#layout');
+    const handle = page.locator('#sheet-handle');
+    const sheetH = () => page.locator('#sidebar').evaluate((el) => el.getBoundingClientRect().height);
+    await expect(layout).toHaveAttribute('data-sheet', 'peek');
+    const peek = await sheetH();
+    await handle.click();
+    await expect(layout).toHaveAttribute('data-sheet', 'full');
+    await expect.poll(sheetH).toBeGreaterThan(peek + 100);
+    await handle.press('ArrowDown');
+    await handle.press('ArrowDown');
+    await expect(layout).toHaveAttribute('data-sheet', 'min');
+    await expect.poll(sheetH).toBeLessThan(2);
+    // drag the handle up and it snaps to the nearest height
+    const box = (await handle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y - 330, { steps: 6 });
+    await page.mouse.up();
+    await expect(layout).toHaveAttribute('data-sheet', 'peek');
+    await expect(handle).toHaveAttribute('aria-expanded', 'true');
   });
 
   test('pinch-zooms the canvas', async ({ page, browserName }) => {

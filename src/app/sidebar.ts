@@ -153,6 +153,7 @@ function ditherSection(app: App): HTMLElement[] {
         d.algorithm,
         ALGORITHMS.map((a) => ({ value: a.id, label: a.name, group: CATEGORY_LABELS[a.category] })),
         (v) => set(app, (s) => (s.dither.algorithm = v), true),
+        t('Algorithm'),
       ),
       h('button', { class: 'btn icon', title: t('Next ( . )'), 'aria-label': t('Next algorithm'), onclick: () => step(1) }, '›'),
       h('button', { class: 'btn icon', title: t('Browse all algorithms (G)'), 'aria-label': t('Browse all algorithms'), onclick: () => app.openGallery() }, '▦'),
@@ -220,8 +221,8 @@ function paletteSection(app: App): HTMLElement[] {
 
   const swatches = h('div', { class: 'swatches' });
   p.colors.forEach((c, i) => {
-    const input = h('input', { type: 'color', value: c, 'aria-label': c });
-    const sw = h('label', { class: 'swatch', style: `background:${c}`, title: t('{c} · click to edit, right-click to remove', { c }) }, input);
+    const input = h('input', { type: 'color', value: c, 'aria-label': t('Color {n}: {c}', { n: i + 1, c }), 'aria-keyshortcuts': 'Delete' });
+    const sw = h('label', { class: 'swatch', style: `background:${c}`, title: t('{c} · click to edit, right-click or Delete to remove', { c }) }, input);
     input.addEventListener('input', () => {
       sw.style.background = input.value;
       set(app, (s) => {
@@ -230,10 +231,23 @@ function paletteSection(app: App): HTMLElement[] {
       });
     });
     input.addEventListener('change', () => app.refresh(true));
-    sw.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
+    const remove = () => {
       if (p.colors.length <= 1) return;
       setColors(p.colors.filter((_, j) => j !== i));
+      // keep keyboard focus in the palette after the rebuild
+      requestAnimationFrame(() => {
+        const left = document.querySelectorAll<HTMLInputElement>('#sidebar .swatch input');
+        left[Math.min(i, left.length - 1)]?.focus();
+      });
+    };
+    sw.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      remove();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      e.preventDefault();
+      remove();
     });
     swatches.append(sw);
   });
@@ -318,8 +332,9 @@ function mixLast(colors: string[]): string {
 
 function maskSection(app: App): HTMLElement[] {
   const m = app.mask;
+  const range = { low: 0.6, high: 1 };
   return compact([
-    hint('Paint where the dither applies. Unpainted areas show the original image (or stay transparent).'),
+    hint('Choose where the dither applies. Outside the mask you see the original image, or nothing.'),
     h(
       'button',
       { class: `btn ${m.painting ? 'on' : 'accent'}`, title: t('Toggle mask painting (M)'), onclick: () => m.setPainting(!m.painting) },
@@ -329,18 +344,40 @@ function maskSection(app: App): HTMLElement[] {
       h(
         'div',
         { class: 'row' },
-        h('span', { class: 'label' }, t('Brush')),
+        h('span', { class: 'label' }, t('Tool')),
+        segmented(m.tool, [['brush', 'Brush'], ['wand', 'Magic wand']], (v) => {
+          m.tool = v as 'brush' | 'wand';
+          app.refresh(true);
+        }),
+      ),
+    m.painting &&
+      h(
+        'div',
+        { class: 'row' },
+        h('span', { class: 'label' }, t('Paints')),
         segmented(m.mode, [['keep', 'Keep original'], ['dither', 'Dither']], (v) => {
           m.mode = v as 'keep' | 'dither';
         }),
       ),
-    m.painting &&
+    m.painting && m.tool === 'brush' &&
       rangeRow({ label: 'Brush size', value: m.brush, min: 4, max: 300, step: 1, unit: 'px', onInput: (v) => {
         m.brush = v;
         app.viewer.requestDraw();
       } }),
-    m.active &&
-      toggleRow('Invert mask', m.invert, (v) => m.setInvert(v)),
+    m.painting && m.tool === 'brush' &&
+      rangeRow({ label: 'Hardness', value: m.hardness, min: 0, max: 1, step: 0.05, onInput: (v) => (m.hardness = v) }),
+    m.painting && m.tool === 'wand' &&
+      rangeRow({ label: 'Tolerance', value: m.tolerance, min: 0.01, max: 0.5, step: 0.01, onInput: (v) => (m.tolerance = v) }),
+    m.painting && m.tool === 'wand' && hint('Click the image to select an area of similar colour.'),
+    m.painting &&
+      h(
+        'div',
+        { class: 'btn-row' },
+        h('button', { class: 'btn small', disabled: !m.canUndo, title: t('Undo mask edit (⌘Z while painting)'), onclick: () => m.undo() }, t('Undo')),
+        h('button', { class: 'btn small', disabled: !m.canRedo, onclick: () => m.redo() }, t('Redo')),
+      ),
+    m.active && rangeRow({ label: 'Feather', value: m.feather, min: 0, max: 80, step: 1, unit: 'px', onInput: (v) => m.setFeather(v) }),
+    m.active && toggleRow('Invert mask', m.invert, (v) => m.setInvert(v)),
     m.active &&
       selectRow(
         'Outside the mask',
@@ -354,6 +391,14 @@ function maskSection(app: App): HTMLElement[] {
           app.requestRender();
         },
       ),
+    h(
+      'details',
+      { class: 'subsection' },
+      h('summary', {}, t('Select by brightness')),
+      rangeRow({ label: 'From', value: range.low, min: 0, max: 1, step: 0.01, onInput: (v) => (range.low = v) }),
+      rangeRow({ label: 'To', value: range.high, min: 0, max: 1, step: 0.01, onInput: (v) => (range.high = v) }),
+      h('button', { class: 'btn small', onclick: () => m.selectBrightness(Math.min(range.low, range.high), Math.max(range.low, range.high)) }, t('Make mask')),
+    ),
     m.active &&
       h(
         'div',
@@ -652,5 +697,14 @@ function keyframesSection(app: App): HTMLElement[] {
       ),
     );
   });
-  return [intro, ...rows, h('button', { class: 'btn ghost small', onclick: () => set(app, (s) => (s.keyframes = {}), true) }, t('Clear all keyframes'))];
+  return [
+    intro,
+    ...rows,
+    h(
+      'div',
+      { class: 'btn-row' },
+      h('button', { class: 'btn small', title: t('Keyframe curves (K)'), onclick: () => app.curves.toggle(true) }, t('Edit curves')),
+      h('button', { class: 'btn ghost small', onclick: () => set(app, (s) => (s.keyframes = {}), true) }, t('Clear all keyframes')),
+    ),
+  ];
 }

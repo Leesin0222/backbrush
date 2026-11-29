@@ -13,7 +13,7 @@ export interface ProjectFile {
   settings: Settings;
   ui?: { maxSize?: number; range?: { start: number; end: number } };
   source?: { name: string; type: string; data: string };
-  mask?: { data: string; invert: boolean; outside: MaskOutside };
+  mask?: { data: string; invert: boolean; outside: MaskOutside; feather?: number };
 }
 
 /** Media larger than this is not embedded (settings are still saved). */
@@ -58,7 +58,12 @@ export async function readProject(
   const range = r && Number.isFinite(r.start) && Number.isFinite(r.end) ? { start: r.start, end: r.end } : undefined;
   const mask =
     raw.mask && typeof raw.mask.data === 'string' && raw.mask.data.startsWith('data:image/png')
-      ? { data: raw.mask.data, invert: !!raw.mask.invert, outside: raw.mask.outside === 'transparent' ? 'transparent' : 'original' } as const
+      ? ({
+          data: raw.mask.data,
+          invert: !!raw.mask.invert,
+          outside: raw.mask.outside === 'transparent' ? 'transparent' : 'original',
+          feather: Number.isFinite(raw.mask.feather) ? Math.max(0, Math.min(200, raw.mask.feather!)) : 0,
+        } as const)
       : undefined;
   return { settings: normalizeSettings(raw.settings), maxSize, range, file, mask };
 }
@@ -85,7 +90,7 @@ export class ProjectController {
         app.s,
         { maxSize: app.ui.maxSize, range: app.ui.range },
         { name: app.source.name, file: app.source.file },
-        maskData ? { data: maskData, invert: app.mask.invert, outside: app.mask.outside } : undefined,
+        maskData ? { data: maskData, invert: app.mask.invert, outside: app.mask.outside, feather: app.mask.feather } : undefined,
       );
       download(blob, `${name}.backbrush`);
       toast(embedded ? t('Saved project · {size} MB', { size: (blob.size / 1024 / 1024).toFixed(1) }) : t('Saved project (settings only)'));

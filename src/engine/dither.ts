@@ -1,5 +1,5 @@
 import { asciiArt, CHARSETS } from './ascii';
-import { clamp, fromLinear, luma, toLinear } from './color';
+import { clamp, luma, toLinear } from './color';
 import { diffuse, KERNELS, riemersma, type DiffuseTarget } from './diffusion';
 import { bool, num, range, select, str, text, toggle, when, type ParamDef, type Params } from './params';
 import type { Quantizer } from './palette';
@@ -233,7 +233,8 @@ export function dither(src: Float32Array, w: number, h: number, q: Quantizer, s:
   const thr = thresholdFor(s.algorithm, p, w, h, m);
 
   const coord = rampCoordFn(n, s.linear);
-  const lin = s.linear && !ramp ? linearize(src) : null;
+  // linear values are computed on the fly: a full-frame copy is ~100 MB at 4K
+  const lin = s.linear && !ramp;
   if (thr) {
     const jitter = m.jitter;
     for (let y = 0, i = 0; y < h; y++) {
@@ -248,7 +249,7 @@ export function dither(src: Float32Array, w: number, h: number, q: Quantizer, s:
           indices[i] = q.lumaOrder[k];
         } else if (lin) {
           const off = (q.spacingLinear * (0.5 - t + bias)) / 255;
-          indices[i] = q.nearest(fromLinear(lin[i * 3] + off), fromLinear(lin[i * 3 + 1] + off), fromLinear(lin[i * 3 + 2] + off));
+          indices[i] = q.nearestLin(toLinear(src[i * 3]) + off, toLinear(src[i * 3 + 1]) + off, toLinear(src[i * 3 + 2]) + off);
         } else {
           const off = q.spacing * (0.5 - t + bias);
           indices[i] = q.nearest(src[i * 3] + off, src[i * 3 + 1] + off, src[i * 3 + 2] + off);
@@ -256,7 +257,7 @@ export function dither(src: Float32Array, w: number, h: number, q: Quantizer, s:
       }
     }
   } else {
-    const target = ramp ? rampTarget(src, w, h, q.n, coord, bias, m) : lin ? linearTarget(lin, q, bias, m) : rgbTarget(src, q, bias, m);
+    const target = ramp ? rampTarget(src, w, h, q.n, coord, bias, m) : lin ? linearTarget(src, q, bias, m) : rgbTarget(src, q, bias, m);
     const idx =
       s.algorithm === 'riemersma'
         ? riemersma(target, w, h, { strength: spread, history: num(p, 'history', 16), decay: num(p, 'decay', 0.0625) })
@@ -288,19 +289,21 @@ function rampCoordFn(n: number, linear: boolean): RampCoord {
   const scale = Math.max(1, n - 1);
   if (!linear || n < 2) return (r, g, b) => clamp((luma(r, g, b) / 255) * scale, 0, scale);
   const stops = Float32Array.from({ length: n }, (_, k) => toLinear((k / scale) * 255));
+  const last = n - 2;
   return (r, g, b) => {
     const Y = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-    const pos = clamp((fromLinear(Y) / 255) * scale, 0, scale);
-    const seg = Math.min(n - 2, Math.floor(pos));
-    return seg + clamp((Y - stops[seg]) / (stops[seg + 1] - stops[seg]), 0, 1);
+    if (Y <= 0) return 0;
+    // segment = last stop at or below Y (stops rise monotonically)
+    let lo = 0;
+    let hi = last;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (stops[mid] <= Y) lo = mid;
+      else hi = mid - 1;
+    }
+    const t = (Y - stops[lo]) / (stops[lo + 1] - stops[lo]);
+    return lo + (t < 0 ? 0 : t > 1 ? 1 : t);
   };
-}
-
-/** sRGB float buffer → linear light 0..1. */
-function linearize(src: Float32Array): Float32Array {
-  const out = new Float32Array(src.length);
-  for (let i = 0; i < src.length; i++) out[i] = toLinear(src[i]);
-  return out;
 }
 
 function rampTarget(src: Float32Array, w: number, h: number, n: number, coord: RampCoord, bias: number, m: Motion): DiffuseTarget {
@@ -322,10 +325,10 @@ function rampTarget(src: Float32Array, w: number, h: number, n: number, coord: R
 }
 
 /** Error diffusion in linear light: errors are measured in photons, not code values. */
-function linearTarget(lin: Float32Array, q: Quantizer, bias: number, m: Motion): DiffuseTarget {
-  const buf = new Float32Array(lin.length);
+function linearTarget(src: Float32Array, q: Quantizer, bias: number, m: Motion): DiffuseTarget {
+  const buf = new Float32Array(src.length);
   const off = (bias * q.spacingLinear * 0.5) / 255;
-  for (let i = 0; i < lin.length; i++) buf[i] = lin[i] * 255 + off * 255;
+  for (let i = 0; i < src.length; i++) buf[i] = toLinear(src[i]) * 255 + off * 255;
   const pal = q.lin;
   const jitter = m.jitter * q.spacingLinear;
   return {
@@ -339,7 +342,7 @@ function linearTarget(lin: Float32Array, q: Quantizer, bias: number, m: Motion):
       cur[1] = g;
       cur[2] = b;
       const j = jitter > 0 ? (hash2(x, y, m.seed) - 0.5) * jitter : 0;
-      const k = q.nearest(fromLinear((r + j) / 255), fromLinear((g + j) / 255), fromLinear((b + j) / 255));
+      const k = q.nearestLin((r + j) / 255, (g + j) / 255, (b + j) / 255);
       out[0] = pal[k * 3];
       out[1] = pal[k * 3 + 1];
       out[2] = pal[k * 3 + 2];

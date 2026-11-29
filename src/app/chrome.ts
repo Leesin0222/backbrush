@@ -1,5 +1,5 @@
 import type { App } from './app';
-import { clear, h } from './dom';
+import { clear, h, popupMenu } from './dom';
 import { getLang, setLang, t } from './i18n';
 import { BUILTIN_PRESETS } from './presets';
 
@@ -23,17 +23,17 @@ export class Chrome {
     presetSel.value = app.ui.presetId;
     const isUser = app.ui.presetId.startsWith('user:');
     bar.append(
-      h('div', { class: 'brand' }, h('span', { class: 'logo' }, '▚'), h('span', { class: 'brand-name' }, 'BACKBRUSH')),
+      h('h1', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, '▚'), h('span', { class: 'brand-name' }, 'BACKBRUSH')),
       h(
         'div',
         { class: 'group presets' },
         presetSel,
         h('button', { class: 'btn small icon-btn', title: t('Browse presets (P)'), 'aria-label': t('Browse presets'), onclick: () => app.presetGallery.toggle() }, '▦'),
-        h('button', { class: 'btn small', title: t('Save current settings as a preset'), onclick: () => app.presets.save() }, t('Save')),
-        h('button', { class: 'btn small ghost', title: t('Copy a link to this look'), onclick: () => app.presets.copyLink() }, t('Copy link')),
+        h('button', { class: 'btn small hide-narrow', title: t('Save current settings as a preset'), onclick: () => app.presets.save() }, t('Save')),
+        h('button', { class: 'btn small ghost hide-narrow', title: t('Copy a link to this look'), onclick: () => app.presets.copyLink() }, t('Copy link')),
         h('button', { class: 'btn small ghost hide-narrow', title: t('Import preset (.json)'), onclick: () => app.presets.importFile() }, t('Import')),
         h('button', { class: 'btn small ghost hide-narrow', title: t('Download preset (.json)'), onclick: () => app.presets.downloadFile() }, t('Download')),
-        isUser ? h('button', { class: 'btn small ghost danger', onclick: () => app.presets.remove() }, t('Delete')) : null,
+        isUser ? h('button', { class: 'btn small ghost danger hide-narrow', onclick: () => app.presets.remove() }, t('Delete')) : null,
       ),
       h('div', { class: 'spacer' }),
       h(
@@ -44,7 +44,7 @@ export class Chrome {
         h('button', { id: 'compare', class: 'btn small', title: t('Before / after (B)'), onclick: () => app.toggleCompare() }, t('Compare')),
         h('button', { class: 'btn small hide-narrow', title: t('Randomize dither & palette (R)'), onclick: () => app.randomize() }, t('Surprise')),
         h('button', {
-          class: 'btn small ghost lang',
+          class: 'btn small ghost lang hide-narrow',
           title: t('Language'),
           onclick: () => {
             setLang(getLang() === 'ko' ? 'en' : 'ko');
@@ -52,12 +52,47 @@ export class Chrome {
           },
         }, getLang() === 'ko' ? 'EN' : '한국어'),
         app.pwa.canInstall
-          ? h('button', { class: 'btn small ghost', title: t('Install Backbrush as an app (works offline)'), onclick: () => app.pwa.install() }, t('Install app'))
+          ? h('button', { class: 'btn small ghost hide-narrow', title: t('Install Backbrush as an app (works offline)'), onclick: () => app.pwa.install() }, t('Install app'))
           : null,
         h('button', { class: 'btn small accent', title: t('Export (⌘E)'), onclick: () => app.exports.exportCurrent() }, t('Export')),
+        h('button', {
+          id: 'more',
+          class: 'btn small ghost show-narrow',
+          title: t('More'),
+          'aria-label': t('More'),
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
+          onclick: (e: Event) => this.moreMenu(e.currentTarget as HTMLElement, isUser),
+        }, '⋯'),
       ),
     );
     this.updateToolbar();
+  }
+
+  /** Top-bar actions that don't fit on narrow screens. */
+  private moreMenu(anchor: HTMLElement, isUser: boolean): void {
+    const app = this.app;
+    popupMenu(
+      anchor,
+      [
+        { label: t('Save as preset'), run: () => app.presets.save() },
+        { label: t('Copy link'), run: () => app.presets.copyLink() },
+        { label: t('Import preset (.json)'), run: () => app.presets.importFile() },
+        { label: t('Download preset (.json)'), run: () => app.presets.downloadFile() },
+        { label: t('Surprise'), run: () => app.randomize() },
+        { label: t('Open…'), run: () => void app.openFile() },
+        {
+          label: getLang() === 'ko' ? 'English' : '한국어',
+          run: () => {
+            setLang(getLang() === 'ko' ? 'en' : 'ko');
+            app.relocalize();
+          },
+        },
+        app.pwa.canInstall ? { label: t('Install app'), run: () => app.pwa.install() } : null,
+        isUser ? { label: t('Delete preset'), run: () => app.presets.remove(), danger: true } : null,
+      ],
+      t('More'),
+    );
   }
 
   buildTimeline(): void {
@@ -83,6 +118,14 @@ export class Chrome {
         h('div', { id: 'kf-markers' }),
       ),
       h('span', { id: 'time', class: 'mono' }, '0.00s'),
+      h('button', {
+        id: 'curves-toggle',
+        class: 'btn small ghost',
+        title: t('Keyframe curves (K)'),
+        'aria-pressed': String(app.curves.open),
+        'aria-controls': 'curves',
+        onclick: () => app.curves.toggle(),
+      }, t('Curves')),
       h('span', { class: 'sep hide-narrow' }),
       h('button', { class: 'btn icon hide-narrow', title: t('Zoom out (-)'), 'aria-label': t('Zoom out'), onclick: () => app.viewer.setZoom(app.viewer.zoom / 1.25) }, '−'),
       h('button', { id: 'zoom-label', class: 'btn small ghost mono', title: t('Fit (F) · 100% (1)'), onclick: () => app.viewer.fit() }, `${Math.round(app.viewer.zoom * 100)}%`),
@@ -103,6 +146,7 @@ export class Chrome {
     }
     if (time) time.textContent = app.source.kind === 'camera' ? t('LIVE') : `${app.ui.time.toFixed(2)}s / ${dur.toFixed(2)}s`;
     app.kf.refreshControls();
+    app.curves.draw();
   }
 
   /** Keyframe diamonds and the export in/out range on the timeline. */
@@ -148,6 +192,9 @@ export class Chrome {
     if (undo) undo.disabled = !app.store.canUndo;
     if (redo) redo.disabled = !app.store.canRedo;
     document.getElementById('compare')?.classList.toggle('on', app.viewer.compare);
+    const curves = document.getElementById('curves-toggle');
+    curves?.classList.toggle('on', app.curves.open);
+    curves?.setAttribute('aria-pressed', String(app.curves.open));
     this.updateTimeline();
   }
 
