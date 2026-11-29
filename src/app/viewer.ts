@@ -125,6 +125,53 @@ export class Viewer {
     });
   }
 
+  private hatch: { canvas: HTMLCanvasElement; pattern: CanvasPattern } | null = null;
+
+  /**
+   * Diagonal ink and paper stripes over the masked area, in screen space. Two
+   * contrasting stripes stay visible on any image, whatever its colours.
+   */
+  private drawHatch(coverage: HTMLCanvasElement, x: number, y: number, w: number, h: number): void {
+    const ctx = this.ctx;
+    const dpr = window.devicePixelRatio || 1;
+    if (!this.hatch) {
+      const tile = document.createElement('canvas');
+      const n = Math.round(12 * dpr);
+      tile.width = tile.height = n;
+      const tg = tile.getContext('2d')!;
+      tg.lineWidth = n / 4;
+      for (const [color, shift] of [['rgba(241,237,227,0.7)', 0], ['rgba(14,14,16,0.7)', n / 2]] as const) {
+        tg.strokeStyle = color;
+        tg.beginPath();
+        for (const o of [-n, 0, n]) {
+          tg.moveTo(o + shift, n);
+          tg.lineTo(o + shift + n, 0);
+        }
+        tg.stroke();
+      }
+      this.hatch = { canvas: document.createElement('canvas'), pattern: ctx.createPattern(tile, 'repeat')! };
+    }
+    const buf = this.hatch.canvas;
+    if (buf.width !== this.canvas.width || buf.height !== this.canvas.height) {
+      buf.width = this.canvas.width;
+      buf.height = this.canvas.height;
+    }
+    const g = buf.getContext('2d')!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, buf.width, buf.height);
+    g.fillStyle = this.hatch.pattern;
+    g.fillRect(0, 0, buf.width, buf.height);
+    g.globalCompositeOperation = 'destination-in';
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(coverage, x, y, w, h);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(buf, 0, 0);
+    ctx.restore();
+  }
+
   private checkerPattern: CanvasPattern | null = null;
   private checker(): CanvasPattern {
     if (!this.checkerPattern) {
@@ -209,10 +256,7 @@ export class Viewer {
 
     if (this.paint) {
       const ov = this.paint.overlayCanvas();
-      if (ov) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(ov, x, y, w, h);
-      }
+      if (ov) this.drawHatch(ov, x, y, w, h);
       if (this.hover) {
         ctx.strokeStyle = 'rgba(255,255,255,0.9)';
         ctx.lineWidth = 1.5;

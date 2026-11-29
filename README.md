@@ -2,6 +2,10 @@
   <img src="docs/hero.png" alt="같은 장면의 원본과 1비트 디더 결과를 사선으로 나눠 보여주는 이미지" width="100%">
 </p>
 
+<p align="center">
+  <img src="src/brand/bayer-idle.png" alt="분홍색 픽셀 고슴도치 바이어" width="132">
+</p>
+
 <h1 align="center">Backbrush</h1>
 
 <p align="center">
@@ -215,6 +219,28 @@ scripts/             샘플 장면, 링크 미리보기 카드, README 이미지
 </details>
 
 <details>
+<summary>브랜드</summary>
+<br>
+
+마스코트는 분홍색 고슴도치 바이어(Bayer)입니다. 고슴도치의 등이 솔처럼 생겨서 Backbrush라는 이름과 이어지고, 이름은 디더링의 Bayer 행렬에서 따왔습니다.
+빈 화면, 로딩, 내보내기 완료, 오프라인 상태에 각각 다른 포즈로 나옵니다.
+
+<img src="docs/brand.png" alt="바이어의 포즈, 브랜드 컬러, 워드마크, 앱 아이콘을 모은 브랜드 보드" width="100%">
+
+| 색 | 값 | 쓰임 |
+| --- | --- | --- |
+| Ink | `#0E0E10` | 배경 |
+| Paper | `#F1EDE3` | 메인 컬러, 버튼과 선택 상태 |
+| Riso Pink | `#FF4F9A` | 바이어, 키프레임과 강조 |
+| Cream | `#FFF4DC` | 바이어의 얼굴과 배 |
+
+화면은 잉크와 종이색으로만 만들고, 색은 바이어의 핑크 하나만 씁니다.
+
+그림 원본은 `src/brand/`에 있고, 브랜드 보드와 앱 아이콘은 `node scripts/render-brand.mjs`로 다시 만듭니다.
+
+</details>
+
+<details>
 <summary>샘플 이미지</summary>
 <br>
 
@@ -232,4 +258,4 @@ node scripts/render-docs.mjs   # README 이미지
 
 <br>
 
-<p align="center"><sub>▚ Backbrush</sub></p>
+<p align="center"><sub>Backbrush</sub></p>

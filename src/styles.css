@@ -1,13 +1,22 @@
 :root {
-  --bg: #0c0c0e;
-  --panel: #141417;
-  --panel-2: #1b1b1f;
-  --line: #26262c;
-  --line-2: #33333a;
-  --text: #e9e7e1;
-  --muted: #8d8b86;
-  --accent: #c8ff3c;
-  --accent-ink: #111400;
+  /* brand colours (kept in sync with BRAND in src/brand/mascot.ts) */
+  --ink: #0e0e10;
+  --paper: #f1ede3;
+  --pink: #ff4f9a;
+  --cream: #fff4dc;
+
+  --bg: var(--ink);
+  --panel: #151518;
+  --panel-2: #1c1c20;
+  --line: #27272d;
+  --line-2: #34343b;
+  --text: #ebe7dd;
+  --muted: #8f8b85;
+  /* the interface itself stays ink and paper; Bayer's pink is the only hue */
+  --accent: var(--paper);
+  --accent-ink: var(--ink);
+  /* anything animated: keyframes, curves, timeline markers */
+  --key: var(--pink);
   --danger: #ff5f56;
   --warn: #ffb54a;
   --radius: 6px;
@@ -62,9 +71,51 @@ body {
 }
 
 .brand .logo {
-  color: var(--accent);
-  font-size: 18px;
-  letter-spacing: 0;
+  width: 30px;
+  height: auto;
+  margin: -4px 0 -4px -4px;
+}
+
+/* ───────── Bayer ───────── */
+.bayer {
+  display: block;
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+}
+
+.bayer.rolling {
+  animation: bayer-roll 1.6s linear infinite;
+}
+
+@keyframes bayer-roll {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.busy {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font: 500 12px var(--mono);
+  background: color-mix(in srgb, var(--ink) 70%, transparent);
+}
+
+.busy span {
+  padding: 4px 10px;
+  border-radius: 4px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--ink) 88%, transparent);
+}
+
+.busy[hidden] {
+  display: none;
 }
 
 .group {
@@ -257,8 +308,8 @@ body {
   right: 12px;
   top: 10px;
   font-size: 10px;
-  color: var(--muted);
-  background: rgba(12, 12, 14, 0.7);
+  color: #b6b2ab;
+  background: color-mix(in srgb, var(--ink) 88%, transparent);
   padding: 3px 7px;
   border-radius: 4px;
   pointer-events: none;
@@ -499,7 +550,7 @@ select:hover {
 select:focus-visible,
 .btn:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 input[type='range'] {
@@ -592,17 +643,29 @@ input[type='range']:disabled {
 }
 
 .btn.accent:hover:not(:disabled) {
-  background: #d8ff70;
-  border-color: #d8ff70;
+  /* a touch brighter than the paper fill */
+  background: #fff;
+  border-color: #fff;
 }
 
 .btn.on {
-  background: var(--text);
-  color: var(--bg);
+  /* outlined, so a pressed toggle never looks like the filled main button */
+  background: var(--panel-2);
+  color: var(--text);
   border-color: var(--text);
 }
 
 .btn.danger {
+  color: var(--danger);
+}
+
+/* small × buttons sit next to pink keyframe chips; red only when about to be used */
+.btn.icon.tiny.danger {
+  color: var(--muted);
+}
+
+.btn.icon.tiny.danger:hover,
+.btn.icon.tiny.danger:focus-visible {
   color: var(--danger);
 }
 
@@ -809,13 +872,16 @@ input[type='range']:disabled {
   display: grid;
 }
 
-#drop div {
+#drop .drop-box {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
   border: 2px dashed var(--accent);
   color: var(--accent);
   font: 600 14px var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  padding: 48px 72px;
+  padding: 36px 72px 44px;
   border-radius: 12px;
 }
 
@@ -834,6 +900,20 @@ input[type='range']:disabled {
   transition: opacity 0.15s, transform 0.15s;
   z-index: 30;
   max-width: 70vw;
+  /* keeps the toast apart from whatever image is underneath */
+  box-shadow: 0 0 0 1px rgba(14, 14, 16, 0.6), 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+#toast.with-bayer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px 6px 8px;
+  background: var(--paper);
+}
+
+#toast:empty {
+  padding: 0;
 }
 
 #toast.show {
@@ -843,7 +923,8 @@ input[type='range']:disabled {
 
 #toast.error {
   background: var(--danger);
-  color: #fff;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .modal-backdrop {
@@ -864,6 +945,15 @@ input[type='range']:disabled {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.modal.progress {
+  align-items: stretch;
+}
+
+.modal.progress .bayer {
+  align-self: center;
+  margin: 2px 0 -2px;
 }
 
 .modal h3 {
@@ -1007,8 +1097,8 @@ input[type='range']:disabled {
   top: 10px;
   font-size: 10px;
   letter-spacing: 0.04em;
-  color: var(--muted);
-  background: rgba(12, 12, 14, 0.7);
+  color: #b6b2ab;
+  background: color-mix(in srgb, var(--ink) 88%, transparent);
   padding: 3px 7px;
   border-radius: 4px;
   pointer-events: none;
@@ -1078,20 +1168,20 @@ input[type='range']:disabled {
 }
 
 .kf.track {
-  color: var(--warn);
+  color: var(--key);
 }
 
 .kf.key {
-  color: var(--warn);
+  color: var(--key);
   font-size: 11px;
 }
 
 .row.range.animated input[type='range']::-webkit-slider-thumb {
-  background: var(--warn);
+  background: var(--key);
 }
 
 .row.range.animated .label {
-  color: var(--warn);
+  color: var(--key);
 }
 
 /* ───────── keyframes ───────── */
@@ -1121,7 +1211,7 @@ input[type='range']:disabled {
   transform: translateX(-50%);
   font-size: 9px;
   line-height: 10px;
-  color: var(--warn);
+  color: var(--key);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -1169,14 +1259,14 @@ input[type='range']:disabled {
   all: unset;
   cursor: pointer;
   font: 10px var(--mono);
-  color: var(--warn);
-  border: 1px solid rgba(255, 181, 74, 0.35);
+  color: var(--key);
+  border: 1px solid color-mix(in srgb, var(--key) 35%, transparent);
   border-radius: 4px;
   padding: 1px 5px;
 }
 
 .kf-chip:hover {
-  background: rgba(255, 181, 74, 0.12);
+  background: color-mix(in srgb, var(--key) 12%, transparent);
 }
 
 .viewer-canvas.painting {
@@ -1274,7 +1364,7 @@ input[type='range']:disabled {
   top: 50%;
   height: 6px;
   transform: translateY(-50%);
-  background: rgba(200, 255, 60, 0.35);
+  background: color-mix(in srgb, var(--paper) 30%, transparent);
   border-radius: 3px;
   pointer-events: none;
   display: none;

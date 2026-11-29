@@ -182,6 +182,8 @@ export const KO: Record<string, string> = {
   'e.g. sweetie-16 or a lospec.com palette URL': '예: sweetie-16 또는 lospec.com 팔레트 주소',
   'Enter a palette name like “sweetie-16”.': '“sweetie-16” 같은 팔레트 이름을 입력하세요.',
   'Loading…': '불러오는 중…',
+  'Opening {name}…': '{name} 여는 중…',
+  'You’re offline. Backbrush keeps working.': '오프라인입니다. Backbrush는 계속 쓸 수 있습니다.',
   'Couldn’t load that palette from Lospec. Check the name, or copy its hex codes and paste them above.':
     'Lospec에서 팔레트를 불러오지 못했습니다. 이름을 확인하거나, HEX 코드를 복사해 위에 붙여넣으세요.',
 

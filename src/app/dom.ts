@@ -1,3 +1,6 @@
+import type { Pose } from '../brand/mascot';
+import { bayer } from './bayer';
+
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
 
@@ -60,17 +63,19 @@ export function pickFiles(accept: string, multiple = false): Promise<File[]> {
 }
 
 let toastTimer = 0;
-export function toast(msg: string, kind: 'info' | 'error' = 'info'): void {
+/** Short message at the bottom. `pose` adds a small Bayer (e.g. 'happy' when an export is done). */
+export function toast(msg: string, kind: 'info' | 'error' = 'info', pose?: Pose): void {
   let el = document.getElementById('toast');
   if (!el) {
     el = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
     document.body.append(el);
   }
   el.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
-  el.textContent = msg;
-  el.className = `show ${kind}`;
+  el.replaceChildren(...(pose ? [bayer(pose, { size: 40 })] : []), h('span', {}, msg));
+  // no 'info' class: it would pick up the sidebar's .info box styles
+  el.className = `show${kind === 'error' ? ' error' : ''}${pose ? ' with-bayer' : ''}`;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (el!.className = ''), kind === 'error' ? 5000 : 2600);
+  toastTimer = window.setTimeout(() => (el!.className = ''), kind === 'error' ? 5000 : pose ? 3600 : 2600);
 }
 
 export function baseName(name: string): string {

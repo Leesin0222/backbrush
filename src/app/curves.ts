@@ -1,3 +1,4 @@
+import { BRAND } from '../brand/mascot';
 import { evaluate, pathLabel, pathRange, upsertKey, type Keyframe } from '../engine/keyframes';
 import type { App } from './app';
 import { clear, h } from './dom';
@@ -84,7 +85,7 @@ export class CurveEditor {
       }
       g.stroke();
       // curve
-      g.strokeStyle = '#ffb54a';
+      g.strokeStyle = BRAND.pink;
       g.lineWidth = 1.5;
       g.beginPath();
       for (let px = HIT; px <= w - HIT; px++) {
@@ -95,7 +96,7 @@ export class CurveEditor {
       g.stroke();
       // keys
       for (const k of keys) {
-        g.fillStyle = '#ffb54a';
+        g.fillStyle = BRAND.pink;
         g.save();
         g.translate(x(k.t), y(k.v));
         g.rotate(Math.PI / 4);
@@ -103,7 +104,7 @@ export class CurveEditor {
         g.restore();
       }
       // playhead
-      g.strokeStyle = 'rgba(200,255,60,0.9)';
+      g.strokeStyle = 'rgba(241,237,227,0.9)';
       g.lineWidth = 1;
       g.beginPath();
       const px = Math.round(x(now)) + 0.5;

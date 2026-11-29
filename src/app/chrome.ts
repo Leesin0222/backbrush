@@ -1,4 +1,5 @@
 import type { App } from './app';
+import { bayer } from './bayer';
 import { clear, h, popupMenu } from './dom';
 import { getLang, setLang, t } from './i18n';
 import { BUILTIN_PRESETS } from './presets';
@@ -23,7 +24,7 @@ export class Chrome {
     presetSel.value = app.ui.presetId;
     const isUser = app.ui.presetId.startsWith('user:');
     bar.append(
-      h('h1', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, '▚'), h('span', { class: 'brand-name' }, 'BACKBRUSH')),
+      h('h1', { class: 'brand' }, bayer('idle', { size: 30, sticker: true, className: 'logo' }), h('span', { class: 'brand-name' }, 'BACKBRUSH')),
       h(
         'div',
         { class: 'group presets' },

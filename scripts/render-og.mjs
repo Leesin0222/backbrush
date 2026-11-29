@@ -25,10 +25,14 @@ try {
   await page.locator('details[data-id="export"] select').first().selectOption('png');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('details[data-id="export"] .btn.accent').click()]);
   const png = readFileSync(await dl.path()).toString('base64');
-  const card = await page.evaluate(async (b64) => {
+  const bayer = readFileSync('src/brand/bayer-idle-sticker.png').toString('base64');
+  const card = await page.evaluate(async ([b64, bayerB64]) => {
     const img = new Image();
     img.src = `data:image/png;base64,${b64}`;
     await img.decode();
+    const mascot = new Image();
+    mascot.src = `data:image/png;base64,${bayerB64}`;
+    await mascot.decode();
     const c = document.createElement('canvas');
     c.width = 1200;
     c.height = 630;
@@ -44,20 +48,25 @@ try {
     grad.addColorStop(1, 'rgba(10,10,12,0)');
     g.fillStyle = grad;
     g.fillRect(0, 300, 1200, 330);
-    g.fillStyle = '#c8ff3c';
-    g.fillRect(64, 470, 22, 22);
-    g.fillRect(86, 492, 22, 22);
+    // Bayer stands in the bottom-right corner
+    const mh = 300;
+    const mw = (mascot.width / mascot.height) * mh;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(mascot, 1200 - mw - 40, 630 - mh - 20, mw, mh);
     g.fillStyle = '#ffffff';
     g.font = '800 76px ui-monospace, "SF Mono", Menlo, monospace';
-    g.fillText('BACKBRUSH', 128, 516);
+    g.fillText('BACKBRUSH', 62, 516);
+    g.fillStyle = '#ff4f9a';
+    g.fillRect(62 + g.measureText('BACKBRUSH').width + 8, 498, 18, 18);
     g.font = '500 28px ui-sans-serif, -apple-system, "Segoe UI", sans-serif';
     g.fillStyle = 'rgba(255,255,255,0.86)';
     g.fillText('Retro dithering studio · images, video & animation', 66, 568);
     g.font = '500 22px ui-monospace, Menlo, monospace';
-    g.fillStyle = '#c8ff3c';
+    g.fillStyle = '#ff4f9a';
     g.fillText('yongjincompany.com/backbrush', 66, 604);
     return c.toDataURL('image/png').split(',')[1];
-  }, png);
+  }, [png, bayer]);
   writeFileSync('public/og.png', Buffer.from(card, 'base64'));
   try {
     // 128-colour palette PNG keeps the card small (~250 KB) without touching the dither

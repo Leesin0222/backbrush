@@ -261,7 +261,7 @@ export class MaskController {
     return data;
   }
 
-  /** Red tint over the areas that keep the original, for display while painting. */
+  /** Coverage of the areas that keep the original (the viewer hatches it while painting). */
   overlayCanvas(): HTMLCanvasElement | null {
     if (!this.canvas) return null;
     if (this.overlay && this.overlayVersion === this.version) return this.overlay;
@@ -270,7 +270,7 @@ export class MaskController {
     c.height = this.canvas.height;
     const g = c.getContext('2d')!;
     g.globalCompositeOperation = 'source-over';
-    g.fillStyle = 'rgba(255, 64, 96, 0.45)';
+    g.fillStyle = '#000';
     g.fillRect(0, 0, c.width, c.height);
     g.globalCompositeOperation = this.invert ? 'destination-in' : 'destination-out';
     g.drawImage(this.canvas, 0, 0);
